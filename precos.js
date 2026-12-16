@@ -30,7 +30,7 @@ export function subiram(linhas, min = 0.10) {
     g.sort((a, b) => String(a.data).localeCompare(String(b.data)) || String(a.nf).localeCompare(String(b.nf)));
     const u = g.at(-1), p = g.at(-2); if (!p) continue;
     const v = (Number(u.preco) - Number(p.preco)) / Number(p.preco);
-    if (v > min) out.push({ codigo: u.codigo_interno, fornecedor: u.fornecedor, unidade: u.unidade, antes: Number(p.preco), agora: Number(u.preco), variacao: v, data: u.data, nf: u.nf });
+    if (v > min) out.push({ codigo: u.codigo_interno, fornecedor: u.fornecedor, unidade: u.unidade, chave: u.cnpj_fornecedor, antes: Number(p.preco), agora: Number(u.preco), qtd: Number(u.qtd) || 0, variacao: v, data: u.data, nf: u.nf, conferir: v > 1 }); // >100%: probably a different unit (box vs piece), not a real rise
   }
   return out.sort((a, b) => b.variacao - a.variacao);
 }

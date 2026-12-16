@@ -24,7 +24,7 @@ const PRECOS = {
   30500: { alfa: [33.5, 34.9], beta: [35, 33.8], gama: [31.9, 31.9], exe: [31.5] },
   30510: { alfa: [41, 39.9], delta: [38.5, 40.2], gama: [42, 42] },
   40001: { alfa: [9.5, 9.9], beta: [10.2, 9.7], mod: [9.6] },
-  50010: { alfa: [4.8, 4.5], beta: [4.2, 4.6], delta: [4.4, 4.4] },
+  50010: { alfa: [4.8, 4.5], beta: [4.2, 14.5], delta: [4.4, 4.4] },
   50020: { alfa: [2.9, 3.1], gama: [3, 2.85], beta: [3.2, 3.2] },
   50030: { alfa: [289, 279], beta: [275, 312], gama: [282, 282] },
   50040: { alfa: [219, 256], delta: [231, 224], beta: [215, 215] },
@@ -34,7 +34,7 @@ const dia = (n) => new Date(Date.UTC(2026, 10, 28) - n * 864e5).toISOString().sl
 let nf = 4000;
 const SEMENTE = Object.entries(PRECOS).flatMap(([cod, forns]) => Object.entries(forns).flatMap(([k, ps], j) => ps.map((preco, i) => ({
   codigo_interno: cod, cnpj_fornecedor: F[k][0], fornecedor: F[k][1], unidade: PRODUTOS.find((p) => p.codigo_interno === cod).unidade,
-  data: dia((ps.length - 1 - i) * 38 + j * 3), nf: String(nf++), preco }))));
+  data: dia((ps.length - 1 - i) * 38 + j * 3), nf: String(nf++), qtd: 10 + j * 5, preco }))));
 function deNotas() { // conferred notes from the Conferência demo (same origin only)
   let s = null; try { s = JSON.parse(localStorage.getItem('conf-demo-v2') || 'null'); } catch (_) {}
   return ((s && s.notas) || []).filter((n) => n.status === 'conferida' || n.status === 'lancada').flatMap((n) => n.itens.filter((i) => i.codigo_interno).map((i) => ({

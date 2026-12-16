@@ -1,9 +1,9 @@
-import { resumo, linkZap, subiram } from './precos.js?v=5';
+import { resumo, linkZap, subiram } from './precos.js?v=6';
 const CFG = window.TALENTO_CFG, DEMO = !!CFG.demo, $ = (s) => document.querySelector(s), SK = 'compras-sessao'; // own session key: separate from the Conferência app
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
 const fdata = (s) => (s ? s.split('-').reverse().join('/') : '');
-const D = DEMO ? await import('./demo.js?v=6') : null; // demo: sample data in memory, nothing leaves the browser
+const D = DEMO ? await import('./demo.js?v=9') : null; // demo: sample data in memory, nothing leaves the browser
 let sess = null; try { sess = JSON.parse(localStorage.getItem(SK) || 'null'); } catch (_) {}
 const guardar = (s) => { sess = s; s ? localStorage.setItem(SK, JSON.stringify(s)) : localStorage.removeItem(SK); };
 function toast(t) { const e = $('#toast'); e.textContent = t; e.hidden = false; setTimeout(() => { e.hidden = true; }, 3500); }
@@ -31,6 +31,12 @@ async function nomesDe(cods) {
   const m = {}; for (let i = 0; i < cods.length; i += 50) for (const p of await rest('/rest/v1/produtos?select=codigo_interno,descricao&codigo_interno=in.(' + cods.slice(i, i + 50).map((c) => '"' + String(c).replace(/"/g, '') + '"').join(',') + ')')) m[p.codigo_interno] = p.descricao;
   return m;
 }
+const ICO = { up: '<path d="M3 17l6-6 4 4 8-8M15 7h6v6"/>', alert: '<path d="M12 3l10 18H2L12 3zM12 10v5M12 18v.5"/>', tag: '<path d="M3 12V4h8l10 10-8 8L3 12z"/><circle cx="7.5" cy="8.5" r="1.2"/>', coin: '<circle cx="12" cy="12" r="9"/><path d="M12 7v10M9.5 9.5c0-1 1-1.7 2.5-1.7s2.5.7 2.5 1.7-1 1.5-2.5 1.7-2.5.7-2.5 1.7 1 1.7 2.5 1.7 2.5-.7 2.5-1.7"/>' };
+const ico = (n) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICO[n]}</svg>`;
+const ILUS = { ok: '<circle cx="60" cy="48" r="32" class="i1"/><path d="M44 49l12 12 22-24" class="i2"/>', erro: '<path d="M30 66a16 16 0 010-32 22 22 0 0142-6 18 18 0 018 38z" class="i1"/><path d="M52 44l16 16M68 44L52 60" class="i2"/>', vazio: '<rect x="28" y="30" width="64" height="42" rx="9" class="i1"/><circle cx="58" cy="50" r="11" class="i2"/><path d="M67 59l13 13" class="i2"/>' };
+const vazioBox = (t, txt) => `<div class="vazio"><div class="ilus"><svg viewBox="0 0 120 96" role="img" aria-label="">${ILUS[t]}</svg></div><p>${txt}</p></div>`;
+const sk = (n, c = '') => Array.from({ length: n }, () => `<div class="sk ${c}"></div>`).join('');
+const selo = (nome) => { let h = 0; for (const ch of String(nome)) h = (h * 31 + ch.charCodeAt(0)) % 360; return `<span class="selo" style="--h:${h}" aria-hidden="true">${esc((String(nome).trim()[0] || '?').toUpperCase())}</span>`; };
 const norm = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 let FORN = null; // supplier list, loaded once; edits update these objects in place
 const forns = async () => FORN || (FORN = await (DEMO ? D.listarFornecedores() : rest('/rest/v1/compras_fornecedores?select=id,nome,whatsapp,prazo_dias,codigo_highsoft&ativo=eq.true&order=nome&limit=1000')));
@@ -40,6 +46,7 @@ async function salvarForn(id, campos) { // RLS no-op answers 200 with [] -> trea
   if (!r || !r.length) throw new Error('Sem permissão para salvar.');
 }
 let LINHAS = null; // cached for the session; the list is recomputed on the % filter
+const zapDe = (fs, chave, nomeForn, texto) => { const x = fs.find((y) => y.codigo_highsoft && 'hs:' + y.codigo_highsoft === chave) || fs.find((y) => norm(y.nome) === norm(nomeForn)); return x && linkZap(x.whatsapp, texto); };
 const abas = (a) => { $('#nav').hidden = false; document.querySelectorAll('#nav button').forEach((b) => b.setAttribute('aria-current', b.dataset.aba === a ? 'page' : 'false')); };
 const temAcesso = async () => (await rest('/rest/v1/compras_usuarios?select=user_id')).length > 0; // RLS: only own row is visible
 
@@ -55,14 +62,14 @@ function telaLogin(msg) {
 function telaBusca() {
   $('#sair').hidden = DEMO; abas('precos');
   $('#main').innerHTML = `<div class="lado"><label>Produto<input type="search" id="q" placeholder="fita crepe branca · código · EAN" autocomplete="off" enterkeyhint="search"></label><div id="res" aria-live="polite"></div></div><section id="dir" aria-live="polite"></section>`;
-  $('#main').classList.add('duas');
+  $('#main').classList.add('duas'); $('#main').classList.remove('anim');
   let t = 0, seq = 0; const q = $('#q'); q.focus();
   q.onkeydown = (ev) => { if (ev.key === 'Enter') { const b = $('#res button[data-cod]'); if (b) b.click(); } };
   q.oninput = () => { clearTimeout(t); t = setTimeout(async () => {
     const my = ++seq, v = q.value.trim(); if (!v) { $('#res').innerHTML = ''; return; }
-    $('#res').innerHTML = '<p class="meta">Buscando…</p>';
+    $('#res').innerHTML = sk(2);
     try { const r = await buscar(v); if (my !== seq) return;
-      $('#res').innerHTML = !r.length ? '<p class="meta">Nada encontrado. Tente outras palavras ou o código.</p>' : r.map((p) => `<div class="prod"><div class="prod-txt"><b>${esc(p.descricao)}</b><small>${esc(p.codigo_interno)}${p.marca ? ' · ' + esc(p.marca) : ''}</small></div><button type="button" class="btn primario" data-cod="${esc(p.codigo_interno)}" data-nome="${esc(p.descricao)}">Ver preços</button></div>`).join('');
+      $('#res').innerHTML = !r.length ? vazioBox('vazio', 'Nada encontrado. Tente outras palavras ou o código.') : r.map((p) => `<div class="prod"><div class="prod-txt"><b>${esc(p.descricao)}</b><small>${esc(p.codigo_interno)}${p.marca ? ' · ' + esc(p.marca) : ''}</small></div><button type="button" class="btn primario" data-cod="${esc(p.codigo_interno)}" data-nome="${esc(p.descricao)}">Ver preços</button></div>`).join('');
     } catch (e) { toast(e.message); }
   }, 250); };
   $('#res').onclick = (ev) => { const b = ev.target.closest('button[data-cod]'); if (b) telaPrecos(b.dataset.cod, b.dataset.nome); };
@@ -71,48 +78,76 @@ function grafico(compras) { // price line over time; one point = nothing to draw
   if (compras.length < 2) return '';
   const ps = compras.map((c) => c.preco), mi = Math.min(...ps), ma = Math.max(...ps), W = 300, H = 40;
   const pts = ps.map((p, i) => `${(i / (ps.length - 1)) * W},${ma === mi ? H / 2 : H - 4 - ((p - mi) / (ma - mi)) * (H - 8)}`).join(' ');
-  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Histórico de preço"><polyline points="${pts}" fill="none" stroke="#111" stroke-width="2.5" vector-effect="non-scaling-stroke"/></svg>`;
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Histórico de preço"><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="2.5" vector-effect="non-scaling-stroke"/></svg>`;
 }
 async function telaPrecos(cod, nome) {
   const lado = matchMedia('(min-width: 900px)').matches, alvo = lado ? $('#dir') : $('#main'); // desktop: search stays on the left
-  alvo.innerHTML = `${lado ? '' : '<button type="button" class="btn" id="voltar">← Outro produto</button>'}<h2>${esc(nome)}</h2><p class="meta">Buscando…</p>`;
+  alvo.innerHTML = `${lado ? '' : '<button type="button" class="btn" id="voltar">← Outro produto</button>'}<h2>${esc(nome)}</h2><div class="meta">${sk(3, 'alto')}</div>`; $('#main').classList.add('anim');
   if (!lado) { $('#main').classList.remove('duas'); $('#voltar').onclick = telaBusca; }
   document.querySelectorAll('.prod.sel').forEach((e) => e.classList.remove('sel')); const b = document.querySelector(`button[data-cod="${CSS.escape(cod)}"]`); if (b) b.closest('.prod').classList.add('sel');
   try {
     const [r, fs] = [resumo(await historico(cod)), await forns().catch(() => [])];
-    const zap = (f) => { const x = fs.find((y) => y.codigo_highsoft && 'hs:' + y.codigo_highsoft === f.chave) || fs.find((y) => norm(y.nome) === norm(f.fornecedor)); const l = x && linkZap(x.whatsapp, `Olá! Aqui é da Talento. Preciso de uma cotação de: ${nome}. Qual o preço hoje?`); return l ? `<a class="btn peq zap" href="${esc(l)}" target="_blank" rel="noopener">WhatsApp</a>` : '<small class="meta">sem WhatsApp (aba Fornecedores)</small>'; };
-    alvo.querySelector('.meta').outerHTML = !r.length ? '<p class="vazio">Nenhuma compra deste produto registrada ainda.</p>' : r.map((f, k) => {
+    const zap = (f) => { const l = zapDe(fs, f.chave, f.fornecedor, `Olá! Aqui é da Talento. Preciso de uma cotação de: ${nome}. Qual o preço hoje?`); return l ? `<a class="btn peq zap" href="${esc(l)}" target="_blank" rel="noopener">WhatsApp</a>` : '<small class="meta">sem WhatsApp (aba Fornecedores)</small>'; };
+    alvo.querySelector('.meta').outerHTML = !r.length ? vazioBox('vazio', 'Nenhuma compra deste produto registrada ainda.') : r.map((f, k) => {
       const v = f.variacao, seta = v == null ? '<small>1ª compra</small>' : Math.abs(v) < 0.0005 ? '<small>sem mudança</small>' : v > 0 ? `<span class="sobe">▲ subiu ${(v * 100).toFixed(1).replace('.', ',')}%</span>` : `<span class="desce">▼ baixou ${(-v * 100).toFixed(1).replace('.', ',')}%</span>`;
-      return `<div class="forn ${k ? '' : 'menor'}"><div class="forn-cab"><b>${esc(f.fornecedor)}</b><span class="preco">${brl(f.ultimo.preco)} / ${esc(f.unidade)}</span></div>
+      return `<div class="forn ${k ? '' : 'menor'}" style="--i:${k}"><div class="forn-cab"><b class="fn">${selo(f.fornecedor)}${esc(f.fornecedor)}</b><span class="preco">${brl(f.ultimo.preco)} / ${esc(f.unidade)}</span></div>
         <small>${k ? '' : '✔ menor preço · '}${fdata(f.ultimo.data)} · NF ${esc(f.ultimo.nf)}</small><div class="linha">${seta}${zap(f)}</div>${grafico(f.compras)}</div>`; }).join('') + '<p class="meta">Preço da última nota de cada fornecedor. Compare só a mesma unidade.</p>';
   } catch (e) { toast(e.message); }
 }
 async function telaForn() {
   $('#sair').hidden = DEMO; abas('forn'); $('#main').classList.remove('duas');
-  $('#main').innerHTML = '<label>Fornecedor<input type="search" id="qf" placeholder="nome do fornecedor" autocomplete="off"></label><p class="meta" id="cont">Carregando…</p><div id="lista"></div>';
+  $('#main').innerHTML = '<label>Fornecedor<input type="search" id="qf" placeholder="nome do fornecedor" autocomplete="off"></label><p class="meta" id="cont">Carregando…</p><div id="lista">' + sk(4, 'alto') + '</div>'; $('#main').classList.remove('anim');
   let fs; try { fs = await forns(); } catch (e) { return toast(e.message); }
   const desenhar = () => {
     const v = norm($('#qf').value), vis = fs.filter((f) => !v || norm(f.nome).includes(v)).slice(0, 60);
     $('#cont').textContent = `${fs.filter((f) => linkZap(f.whatsapp, '')).length} de ${fs.length} fornecedores com WhatsApp` + (vis.length === 60 ? ' · mostrando 60, use a busca' : '');
-    $('#lista').innerHTML = vis.map((f) => { return `<form class="forn linhaf" data-id="${esc(f.id)}"><b>${esc(f.nome)}</b>
+    $('#lista').innerHTML = vis.map((f) => { return `<form class="forn linhaf" data-id="${esc(f.id)}"><b class="fn">${selo(f.nome)}${esc(f.nome)}</b>
       <label>WhatsApp<input name="whatsapp" inputmode="tel" value="${esc(f.whatsapp || '')}" placeholder="(11) 98888-7777"></label>
       <label>Prazo (dias)<input name="prazo" type="number" min="0" max="365" value="${esc(f.prazo_dias ?? '')}"></label>
       <button class="btn" type="submit">Salvar</button></form>`; }).join('');
   };
   $('#qf').oninput = desenhar; desenhar(); $('#qf').focus();
   $('#lista').onsubmit = async (ev) => { ev.preventDefault(); const fm = ev.target, f = fs.find((x) => String(x.id) === fm.dataset.id), b = fm.querySelector('button');
-    b.disabled = true; try { const c = { whatsapp: fm.whatsapp.value.trim() || null, prazo_dias: fm.prazo.value === '' ? null : Number(fm.prazo.value) }; await salvarForn(f.id, c); Object.assign(f, c); toast('Salvo.'); desenhar(); } catch (e) { toast(e.message); b.disabled = false; } };
+    b.disabled = true; try { const c = { whatsapp: fm.whatsapp.value.trim() || null, prazo_dias: fm.prazo.value === '' ? null : Number(fm.prazo.value) }; await salvarForn(f.id, c); Object.assign(f, c); toast('Salvo.'); desenhar(); $(`#lista form[data-id="${CSS.escape(String(f.id))}"]`)?.classList.add('salvo'); } catch (e) { toast(e.message); b.disabled = false; } };
 }
-async function telaSubiu(min = 0.10) {
-  $('#sair').hidden = DEMO; abas('subiu'); $('#main').classList.remove('duas');
-  $('#main').innerHTML = `<label>Subiu mais de<select id="min">${[5, 10, 20, 30].map((n) => `<option value="${n / 100}" ${n / 100 === min ? 'selected' : ''}>${n}%</option>`).join('')}</select></label><p class="meta" id="cont">Carregando…</p><div id="lista"></div>`;
-  $('#min').onchange = () => telaSubiu(Number($('#min').value));
+const OC = 'compras-ocultos'; // supplier keys hidden from "O que subiu" on this device (not resale: market, gas station); nothing is deleted
+const ocultos = () => { try { return JSON.parse(localStorage.getItem(OC) || '[]'); } catch (_) { return []; } };
+const SUBIU = { min: 0.10, modo: 'forn' };
+const ha = (d) => { const n = Math.floor((Date.now() - new Date(d + 'T12:00:00')) / 864e5); return n <= 0 ? 'hoje' : n === 1 ? 'ontem' : n < 45 ? `há ${n} dias` : fdata(d); };
+const faixa = (v) => v > 0.2 ? 'alta' : v > 0.1 ? 'media' : 'leve';
+const pc = (v) => (v * 100).toFixed(1).replace('.', ',') + '%';
+async function telaSubiu(animar = true) {
+  $('#sair').hidden = DEMO; abas('subiu'); $('#main').classList.remove('duas'); $('#main').classList.toggle('anim', animar);
+  const chips = (arr, atual, att) => arr.map(([v, t]) => `<button type="button" class="chip" data-${att}="${v}" aria-pressed="${String(v) === String(atual)}">${t}</button>`).join('');
+  $('#main').innerHTML = `<div class="barra"><span>Mostrar aumentos a partir de</span>${chips([[0.05, '5%'], [0.1, '10%'], [0.2, '20%'], [0.3, '30%']], SUBIU.min, 'min')}</div>
+    <div class="barra"><span>Ver</span>${chips([['forn', 'Por fornecedor'], ['prod', 'Maiores altas']], SUBIU.modo, 'modo')}</div>
+    <div id="resumo" class="resumo">${sk(4)}</div><div id="lista" aria-live="polite">${sk(3)}</div>`;
+  $('#main').onclick = (ev) => { const b = ev.target.closest('button[data-min],button[data-modo]'); if (!b) return; if (b.dataset.min) SUBIU.min = Number(b.dataset.min); else SUBIU.modo = b.dataset.modo; telaSubiu(false); };
   try {
-    LINHAS = LINHAS || await todas(); const r = subiram(LINHAS, min), nm = await nomesDe([...new Set(r.map((x) => x.codigo))]);
-    $('#cont').textContent = r.length ? `${r.length} preço(s) subiram desde a compra anterior do mesmo fornecedor.` : 'Nenhum preço subiu tanto assim.';
-    $('#lista').innerHTML = r.map((x, i) => `<button type="button" class="prod subiu" data-i="${i}"><span class="prod-txt"><b>${esc(nm[x.codigo] || x.codigo)}</b><small>${esc(x.fornecedor)} · ${fdata(x.data)} · NF ${esc(x.nf)}</small></span><span class="de-para">${brl(x.antes)} → <b>${brl(x.agora)}</b> / ${esc(x.unidade)}</span><span class="sobe">▲ ${(x.variacao * 100).toFixed(1).replace('.', ',')}%</span></button>`).join('');
-    $('#lista').onclick = (ev) => { const b = ev.target.closest('button[data-i]'); if (!b) return; const x = r[b.dataset.i]; telaBusca(); telaPrecos(x.codigo, nm[x.codigo] || x.codigo); };
-  } catch (e) { toast(e.message); }
+    LINHAS = LINHAS || await todas(); const oc = new Set(ocultos()), fs = await forns().catch(() => []);
+    const todos = subiram(LINHAS, SUBIU.min).filter((x) => !oc.has(x.chave)), r = todos.filter((x) => !x.conferir), conf = todos.filter((x) => x.conferir);
+    const nm = await nomesDe([...new Set(todos.map((x) => x.codigo))]), nome = (x) => nm[x.codigo] || x.codigo;
+    const imp = (x) => (x.agora - x.antes) * x.qtd, topA = r[0], topI = [...r].sort((a, b) => imp(b) - imp(a))[0];
+    $('#resumo').innerHTML = r.length ? `<div class="c c-total" style="--i:0">${ico('up')}<b>${r.length}</b><span>produtos ficaram mais caros</span></div><div class="c c-alta" style="--i:1">${ico('alert')}<b>${r.filter((x) => x.variacao > 0.2).length}</b><span>subiram mais de 20%</span></div>
+      <div class="c c-top" style="--i:2">${ico('tag')}<b class="nm">${esc(nome(topA))}</b><span>maior aumento: ▲ ${pc(topA.variacao)}</span></div>${imp(topI) > 0 ? `<div class="c c-imp" style="--i:3">${ico('coin')}<b class="nm">${esc(nome(topI))}</b><span>maior impacto: ${brl(imp(topI))} a mais na última compra</span></div>` : ''}`
+      : vazioBox('ok', `Nenhum produto subiu mais de ${Math.round(SUBIU.min * 100)}% por enquanto. Boa notícia.${SUBIU.min > 0.05 ? ' Tente um limite menor.' : ''}`);
+    let n = 0; const linha = (x, aviso) => { const l = zapDe(fs, x.chave, x.fornecedor, `Olá! Aqui é da Talento. Preciso de uma cotação de: ${nome(x)}. Qual o preço hoje?`);
+      return `<details class="it g-${aviso ? 'conf' : faixa(x.variacao)}" style="--i:${n++}"><summary><span class="prod-txt"><b>${esc(nome(x))}</b><small>${esc(x.fornecedor)} · comprado ${ha(x.data)}</small></span><span class="de-para">${brl(x.antes)} → <b>${brl(x.agora)}</b> / ${esc(x.unidade)}</span>
+        <span class="chip-f ${aviso ? 'conf' : faixa(x.variacao)}">${aviso ? 'confira a unidade' : '▲ ' + pc(x.variacao)}</span></summary>
+        <div class="acoes"><button type="button" class="btn peq" data-ver="${esc(x.codigo)}" data-nome="${esc(nome(x))}">Ver histórico do produto</button>${l ? `<a class="btn peq zap" href="${esc(l)}" target="_blank" rel="noopener">Pedir cotação</a>` : ''}
+        <button type="button" class="btn peq" data-ocultar="${esc(x.chave)}">Não é revenda: esconder este fornecedor</button></div></details>`; };
+    let h = '';
+    if (SUBIU.modo === 'prod') h = r.map((x) => linha(x)).join('');
+    else { const g = new Map(); r.forEach((x) => { if (!g.has(x.chave)) g.set(x.chave, []); g.get(x.chave).push(x); });
+      h = [...g.values()].map((xs) => `<section class="grupo"><h3 style="--i:${n}">${selo(xs[0].fornecedor)}<span>${esc(xs[0].fornecedor)}</span> <small>${xs.length} ${xs.length > 1 ? 'itens' : 'item'}${xs.length > 1 ? ' · de ' + pc(xs.at(-1).variacao) + ' a ' + pc(xs[0].variacao) : ' · ▲ ' + pc(xs[0].variacao)}</small></h3>${xs.map((x) => linha(x)).join('')}</section>`).join(''); }
+    if (conf.length) h += `<details class="grupo conf"><summary>${conf.length} preço(s) para conferir a unidade</summary><p class="meta">O preço mudou mais de 100%. Quase sempre é compra em unidade diferente (caixa e peça), não aumento de verdade.</p>${conf.map((x) => linha(x, true)).join('')}</details>`;
+    if (oc.size) h += `<p class="meta">${oc.size} fornecedor(es) escondido(s) neste aparelho. <button type="button" class="link" id="desfazer">Mostrar de novo</button></p>`;
+    $('#lista').innerHTML = h;
+    $('#lista').onclick = (ev) => { const t = ev.target;
+      const v = t.closest('button[data-ver]'); if (v) { telaBusca(); return telaPrecos(v.dataset.ver, v.dataset.nome); }
+      const o = t.closest('button[data-ocultar]'); if (o) { localStorage.setItem(OC, JSON.stringify([...new Set([...ocultos(), o.dataset.ocultar])])); toast('Fornecedor escondido. Dá para mostrar de novo no fim da lista.'); return telaSubiu(false); }
+      if (t.id === 'desfazer') { localStorage.removeItem(OC); telaSubiu(false); } };
+  } catch (e) { $('#resumo').innerHTML = vazioBox('erro', 'Não deu para carregar agora. Confira a internet e tente de novo.'); $('#lista').innerHTML = ''; toast(e.message); }
 }
 async function iniciar() {
   if (DEMO) return telaSubiu();
