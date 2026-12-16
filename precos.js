@@ -42,7 +42,9 @@ export function comparar(hist, rels, acha) {
   const emb = (f) => Number((rels.find((r) => f && String(r.fornecedor_id) === String(f.id)) || {}).qtd_embalagem) || 1;
   const prazo = (f) => { const r = rels.find((x) => f && String(x.fornecedor_id) === String(f.id)); return (r && r.prazo_dias) ?? (f && f.prazo_dias) ?? null; };
   const com = resumo(hist).map((r) => { const f = acha(r.chave, r.fornecedor), e = emb(f); return { ...r, forn: f || null, emb: e, porUn: r.ultimo.preco / e, prazo: prazo(f) }; })
-    .sort((a, b) => a.porUn - b.porUn);
+  const med = (a) => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+  com.forEach((c, i) => { const o = com.filter((_, j) => j !== i).map((x) => x.porUn); c.suspeito = o.length >= 2 && c.porUn > 2.5 * med(o); }); // >2.5x the others' median: probably a box price saved as unit
+  com.sort((a, b) => (a.suspeito - b.suspeito) || a.porUn - b.porUn);
   const vistos = new Set(com.filter((c) => c.forn).map((c) => String(c.forn.id)));
   const sem = rels.filter((r) => !vistos.has(String(r.fornecedor_id))).map((r) => ({ forn: acha(null, null, r.fornecedor_id) || null, prazo: r.prazo_dias ?? null })).filter((s) => s.forn)
     .map((s) => ({ ...s, fornecedor: s.forn.nome, ultimo: null, prazo: s.prazo ?? s.forn.prazo_dias ?? null }));

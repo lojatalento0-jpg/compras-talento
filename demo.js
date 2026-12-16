@@ -11,15 +11,15 @@ const PRODUTOS = [
   ['50050', 'LAMPADA LED 9W BRANCA', 'EXEMPLO', 'UN'],
 ].map(([codigo_interno, descricao, marca, unidade]) => ({ codigo_interno, descricao, marca, unidade }));
 const F = { alfa: ['alfa', 'Fornecedor Alfa'], beta: ['beta', 'Fornecedor Beta'], gama: ['gama', 'Fornecedor Gama'], delta: ['delta', 'Fornecedor Delta'],
-  exe: ['00000000000191', 'DISTRIBUIDORA EXEMPLO LTDA'], mod: ['11222333000181', 'FERRAGENS MODELO LTDA'] };
+  exe: ['00000000000191', 'DISTRIBUIDORA EXEMPLO LTDA'], mod: ['11222333000181', 'FERRAGENS MODELO LTDA'], p1: ['p1', 'MARIA APARECIDA DA SILVA'], p2: ['p2', 'JOSE CARLOS PEREIRA'] };
 // product -> supplier -> prices, oldest first (last one = latest purchase)
 const PRECOS = {
-  10231: { alfa: [57.2, 56.8], beta: [59.9, 62.4], gama: [55.3, 54.9], exe: [55.4] },
+  10231: { alfa: [57.2, 56.8], beta: [59.9, 62.4], gama: [55.3, 54.9], exe: [55.4], p1: [79.9], p2: [72.5] }, // p1/p2: customers' returns at counter price
   10232: { alfa: [29.9, 34.5], beta: [30.4, 30.4], gama: [28.7, 27.9] },
   10240: { alfa: [3.4, 3.3], beta: [3.1, 3.25], gama: [3.6, 3.55], exe: [3.0] },
   10241: { alfa: [1.8, 1.7], beta: [1.95, 2.1], delta: [1.6, 1.6] },
   10310: { alfa: [88, 99], gama: [84.9, 83.2], delta: [90, 90] },
-  20110: { alfa: [35.4, 36.2], beta: [34.9, 39.9], mod: [34.5] },
+  20110: { alfa: [35.4, 36.2], beta: [34.9, 39.9], mod: [34.5], p1: [31, 49.5] },
   20115: { alfa: [18.9, 18.2], gama: [17.8, 18.4], exe: [16.9] },
   30500: { alfa: [33.5, 34.9], beta: [35, 33.8], gama: [31.9, 31.9], exe: [31.5] },
   30510: { alfa: [41, 39.9], delta: [38.5, 40.2], gama: [42, 42] },
@@ -28,7 +28,7 @@ const PRECOS = {
   50020: { alfa: [2.9, 3.1], gama: [3, 2.85], beta: [3.2, 3.2], delta: [27.5] }, // delta sells a box of 10
   50030: { alfa: [289, 279], beta: [275, 312], gama: [282, 282] },
   50040: { alfa: [219, 256], delta: [231, 224], beta: [215, 215] },
-  50050: { alfa: [7.9, 7.5], beta: [7.2, 7.8], gama: [8.1, 7.4] },
+  50050: { alfa: [7.9, 7.5], beta: [7.2, 7.8], gama: [8.1, 7.4], delta: [30.8] }, // delta: box price saved as unit (suspect)
 };
 const dia = (n) => new Date(Date.UTC(2026, 10, 28) - n * 864e5).toISOString().slice(0, 10); // all seeds end by 2026-11-28
 let nf = 4000;
@@ -47,12 +47,14 @@ export const buscar = async (q) => { const ws = norm(q).split(/\s+/).filter(Bool
   return PRODUTOS.filter((p) => ws.every((w) => norm(p.descricao + ' ' + p.codigo_interno + ' ' + p.marca).includes(w))).slice(0, 20); };
 export const historico = async (cod) => [...SEMENTE, ...deNotas()].filter((r) => r.codigo_interno === cod);
 
-const FORN = Object.values(F).map(([, nome], i) => ({ id: 'd' + i, nome, whatsapp: i < 4 ? '(11) 90000-000' + (i + 1) : '', prazo_dias: 5, codigo_highsoft: null }));
+const FORN = Object.values(F).map(([, nome], i) => ({ id: 'd' + i, nome, whatsapp: i < 4 ? '(11) 90000-000' + (i + 1) : '', prazo_dias: 5, codigo_highsoft: null, e_fornecedor: i < 6 ? true : null, ligado: false }));
 export const listarFornecedores = async () => FORN;
 // product<->supplier list (the real one comes from the owner's sheet); delta sells 50020 by the box of 10; some suppliers never bought from
 const REL = { 50020: [['d3', 10]], 10240: [['d3', 1]], 10241: [['d1', 1], ['d2', 1]], 30500: [['d3', 1]] };
-export const relacoes = async (cod) => [...Object.keys(PRECOS[cod] || {}).map((k) => ({ fornecedor_id: 'd' + Object.keys(F).indexOf(k) })), ...(REL[cod] || []).map(([id, e]) => ({ fornecedor_id: id, qtd_embalagem: e }))]
-  .reduce((a, r) => { const x = a.find((y) => y.fornecedor_id === r.fornecedor_id); x ? Object.assign(x, r) : a.push(r); return a; }, []);
+const EMB = {}; // edited units-per-box (demo only, memory)
+export const salvarEmbalagem = async (cod, id, v) => { EMB[cod + '|' + id] = v; };
+export const relacoes = async (cod) => [...Object.keys(PRECOS[cod] || {}).filter((k) => !k.startsWith('p')).map((k) => ({ fornecedor_id: 'd' + Object.keys(F).indexOf(k) })), ...(REL[cod] || []).map(([id, e]) => ({ fornecedor_id: id, qtd_embalagem: e }))]
+  .reduce((a, r) => { const x = a.find((y) => y.fornecedor_id === r.fornecedor_id); x ? Object.assign(x, r) : a.push(r); return a; }, []).map((r) => ({ ...r, qtd_embalagem: (cod + '|' + r.fornecedor_id) in EMB ? EMB[cod + '|' + r.fornecedor_id] : r.qtd_embalagem }));
 export const salvarFornecedor = async (id, campos) => { Object.assign(FORN.find((f) => f.id === id), campos); };
 
 export const todas = async () => [...SEMENTE, ...deNotas()];
