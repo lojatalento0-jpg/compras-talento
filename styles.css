@@ -111,3 +111,12 @@ details.it .de-para { font-size: 18px; color: var(--mut); } details.it .de-para 
   #lista > .meta, #lista > details.grupo.conf { grid-column: 1 / -1; }
   #dir:has(.forn) { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 0 14px; align-items: start; } #dir > h2, #dir > .meta { grid-column: 1 / -1; }
 }
+
+/* all suppliers of a product + bulk quote */
+.forn.sem { background: var(--card); border-left-color: #8a94a6; border-style: dashed; } .sempreco { font-size: 16px; color: var(--muted, #5b6677); }
+#todos { width: 100%; margin-bottom: 12px; } #cot { margin-bottom: 14px; padding: 12px; border-radius: 16px; background: var(--card); box-shadow: var(--sombra); }
+#cot textarea { width: 100%; font: inherit; border-radius: 10px; padding: 10px; } .cont { font-weight: 800; margin: 8px 0; }
+.cot-l { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 0; border-top: 1px solid var(--borda); } .cot-l.feito .fn { opacity: .6; text-decoration: line-through; }
+#dir > #todos, #dir > #cot { grid-column: 1 / -1; } #todos { max-width: 420px; }
+.cot-l > span { display: flex; gap: 8px; flex-wrap: wrap; } .cot-l .btn { white-space: nowrap; }
+#cot { max-width: 640px; }

@@ -1,9 +1,9 @@
-import { resumo, linkZap, subiram } from './precos.js?v=6';
+import { linkZap, subiram, comparar } from './precos.js?v=7';
 const CFG = window.TALENTO_CFG, DEMO = !!CFG.demo, $ = (s) => document.querySelector(s), SK = 'compras-sessao'; // own session key: separate from the Conferência app
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
 const fdata = (s) => (s ? s.split('-').reverse().join('/') : '');
-const D = DEMO ? await import('./demo.js?v=9') : null; // demo: sample data in memory, nothing leaves the browser
+const D = DEMO ? await import('./demo.js?v=10') : null; // demo: sample data in memory, nothing leaves the browser
 let sess = null; try { sess = JSON.parse(localStorage.getItem(SK) || 'null'); } catch (_) {}
 const guardar = (s) => { sess = s; s ? localStorage.setItem(SK, JSON.stringify(s)) : localStorage.removeItem(SK); };
 function toast(t) { const e = $('#toast'); e.textContent = t; e.hidden = false; setTimeout(() => { e.hidden = true; }, 3500); }
@@ -46,7 +46,9 @@ async function salvarForn(id, campos) { // RLS no-op answers 200 with [] -> trea
   if (!r || !r.length) throw new Error('Sem permissão para salvar.');
 }
 let LINHAS = null; // cached for the session; the list is recomputed on the % filter
-const zapDe = (fs, chave, nomeForn, texto) => { const x = fs.find((y) => y.codigo_highsoft && 'hs:' + y.codigo_highsoft === chave) || fs.find((y) => norm(y.nome) === norm(nomeForn)); return x && linkZap(x.whatsapp, texto); };
+const achaForn = (fs) => (chave, nome, id) => id != null ? fs.find((y) => String(y.id) === String(id)) : fs.find((y) => y.codigo_highsoft && 'hs:' + y.codigo_highsoft === chave) || fs.find((y) => norm(y.nome) === norm(nome));
+const zapDe = (fs, chave, nome, texto) => { const x = achaForn(fs)(chave, nome); return x && linkZap(x.whatsapp, texto); };
+const relacoes = (cod) => DEMO ? D.relacoes(cod) : rest('/rest/v1/compras_produto_fornecedor?codigo_interno=eq.' + encodeURIComponent(cod) + '&ativo=eq.true&select=*').catch(() => []); // list may be empty or not loaded yet
 const abas = (a) => { $('#nav').hidden = false; document.querySelectorAll('#nav button').forEach((b) => b.setAttribute('aria-current', b.dataset.aba === a ? 'page' : 'false')); };
 const temAcesso = async () => (await rest('/rest/v1/compras_usuarios?select=user_id')).length > 0; // RLS: only own row is visible
 
@@ -80,18 +82,32 @@ function grafico(compras) { // price line over time; one point = nothing to draw
   const pts = ps.map((p, i) => `${(i / (ps.length - 1)) * W},${ma === mi ? H / 2 : H - 4 - ((p - mi) / (ma - mi)) * (H - 8)}`).join(' ');
   return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Histórico de preço"><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="2.5" vector-effect="non-scaling-stroke"/></svg>`;
 }
+function cotar(box, lista, msg, bt) { // one WhatsApp chat at a time; the person sends each message. Nothing is sent from here.
+  if (!box.hidden) { box.hidden = true; return; }
+  const feitos = new Set(); box.hidden = false;
+  box.innerHTML = `<label>Mensagem (um fornecedor por vez, sem preços de outros)<textarea id="cmsg" rows="3">${esc(msg)}</textarea></label><p class="cont" id="ccont" aria-live="polite"></p>` + lista.map((f, i) => `<div class="cot-l" data-i="${i}"><b class="fn">${selo(f.fornecedor)}${esc(f.fornecedor)}</b><span><a class="btn peq zap" target="_blank" rel="noopener" href="#">Abrir WhatsApp</a> <button type="button" class="btn peq ja" hidden>Já enviei</button></span></div>`).join('');
+  const conta = () => { box.querySelector('#ccont').textContent = `${feitos.size} de ${lista.length} enviados`; bt.textContent = `Pedir cotação a todos (${feitos.size}/${lista.length} enviados)`; }; conta();
+  box.querySelectorAll('.cot-l').forEach((l) => { const f = lista[l.dataset.i], a = l.querySelector('a'), ja = l.querySelector('.ja');
+    a.onclick = () => { a.href = linkZap(f.forn.whatsapp, box.querySelector('#cmsg').value); ja.hidden = false; };
+    ja.onclick = () => { feitos.has(l.dataset.i) ? feitos.delete(l.dataset.i) : feitos.add(l.dataset.i); l.classList.toggle('feito'); ja.textContent = feitos.has(l.dataset.i) ? '✔ Enviado (desfazer)' : 'Já enviei'; conta(); }; });
+}
 async function telaPrecos(cod, nome) {
   const lado = matchMedia('(min-width: 900px)').matches, alvo = lado ? $('#dir') : $('#main'); // desktop: search stays on the left
   alvo.innerHTML = `${lado ? '' : '<button type="button" class="btn" id="voltar">← Outro produto</button>'}<h2>${esc(nome)}</h2><div class="meta">${sk(3, 'alto')}</div>`; $('#main').classList.add('anim');
   if (!lado) { $('#main').classList.remove('duas'); $('#voltar').onclick = telaBusca; }
   document.querySelectorAll('.prod.sel').forEach((e) => e.classList.remove('sel')); const b = document.querySelector(`button[data-cod="${CSS.escape(cod)}"]`); if (b) b.closest('.prod').classList.add('sel');
   try {
-    const [r, fs] = [resumo(await historico(cod)), await forns().catch(() => [])];
-    const zap = (f) => { const l = zapDe(fs, f.chave, f.fornecedor, `Olá! Aqui é da Talento. Preciso de uma cotação de: ${nome}. Qual o preço hoje?`); return l ? `<a class="btn peq zap" href="${esc(l)}" target="_blank" rel="noopener">WhatsApp</a>` : '<small class="meta">sem WhatsApp (aba Fornecedores)</small>'; };
-    alvo.querySelector('.meta').outerHTML = !r.length ? vazioBox('vazio', 'Nenhuma compra deste produto registrada ainda.') : r.map((f, k) => {
+    const fs = await forns().catch(() => []), r = comparar(await historico(cod), await relacoes(cod), achaForn(fs)), msg = `Olá! Aqui é da Talento. Preciso de uma cotação de: ${nome}. Qual o preço hoje?`;
+    const zap = (f) => { const l = f.forn && linkZap(f.forn.whatsapp, msg); return l ? `<a class="btn peq zap" href="${esc(l)}" target="_blank" rel="noopener">WhatsApp</a>` : '<small class="meta">sem WhatsApp (aba Fornecedores)</small>'; };
+    const pz = (f) => f.prazo != null ? `entrega em ${f.prazo} dias` : 'prazo não informado';
+    const pedir = r.filter((f) => f.forn && linkZap(f.forn.whatsapp, ''));
+    alvo.querySelector('.meta').outerHTML = !r.length ? vazioBox('vazio', 'Nenhum fornecedor ligado a este produto e nenhuma compra registrada ainda.') : (pedir.length ? `<button type="button" class="btn" id="todos">Pedir cotação a todos (${pedir.length})</button><div id="cot" hidden></div>` : '') + r.map((f, k) => {
       const v = f.variacao, seta = v == null ? '<small>1ª compra</small>' : Math.abs(v) < 0.0005 ? '<small>sem mudança</small>' : v > 0 ? `<span class="sobe">▲ subiu ${(v * 100).toFixed(1).replace('.', ',')}%</span>` : `<span class="desce">▼ baixou ${(-v * 100).toFixed(1).replace('.', ',')}%</span>`;
-      return `<div class="forn ${k ? '' : 'menor'}" style="--i:${k}"><div class="forn-cab"><b class="fn">${selo(f.fornecedor)}${esc(f.fornecedor)}</b><span class="preco">${brl(f.ultimo.preco)} / ${esc(f.unidade)}</span></div>
-        <small>${k ? '' : '✔ menor preço · '}${fdata(f.ultimo.data)} · NF ${esc(f.ultimo.nf)}</small><div class="linha">${seta}${zap(f)}</div>${grafico(f.compras)}</div>`; }).join('') + '<p class="meta">Preço da última nota de cada fornecedor. Compare só a mesma unidade.</p>';
+      if (!f.ultimo) return `<div class="forn sem" style="--i:${k}"><div class="forn-cab"><b class="fn">${selo(f.fornecedor)}${esc(f.fornecedor)}</b><span class="preco sempreco">sem preço ainda</span></div><small>${pz(f)}</small><div class="linha"><small>Nunca compramos deste fornecedor.</small>${zap(f)}</div></div>`;
+      const cx = f.emb > 1 ? ` · ${brl(f.ultimo.preco)} a caixa de ${f.emb}` : '';
+      return `<div class="forn ${k ? '' : 'menor'}" style="--i:${k}"><div class="forn-cab"><b class="fn">${selo(f.fornecedor)}${esc(f.fornecedor)}</b><span class="preco">${brl(f.porUn)} / ${esc(f.unidade)}</span></div>
+        <small>${k ? '' : '✔ menor preço por unidade · '}${fdata(f.ultimo.data)} · NF ${esc(f.ultimo.nf)}${cx} · ${pz(f)}</small><div class="linha">${seta}${zap(f)}</div>${grafico(f.compras)}</div>`; }).join('') + '<p class="meta">Preço da última nota de cada fornecedor. Compare só a mesma unidade.</p>';
+    const bt = alvo.querySelector('#todos'); if (bt) bt.onclick = () => cotar(alvo.querySelector('#cot'), pedir, msg, bt);
   } catch (e) { toast(e.message); }
 }
 async function telaForn() {
@@ -108,7 +124,7 @@ async function telaForn() {
   };
   $('#qf').oninput = desenhar; desenhar(); $('#qf').focus();
   $('#lista').onsubmit = async (ev) => { ev.preventDefault(); const fm = ev.target, f = fs.find((x) => String(x.id) === fm.dataset.id), b = fm.querySelector('button');
-    b.disabled = true; try { const c = { whatsapp: fm.whatsapp.value.trim() || null, prazo_dias: fm.prazo.value === '' ? null : Number(fm.prazo.value) }; await salvarForn(f.id, c); Object.assign(f, c); toast('Salvo.'); desenhar(); $(`#lista form[data-id="${CSS.escape(String(f.id))}"]`)?.classList.add('salvo'); } catch (e) { toast(e.message); b.disabled = false; } };
+    b.disabled = true; try { const c = { whatsapp: fm.whatsapp.value.trim() || null }; if (fm.prazo.value !== '') c.prazo_dias = Number(fm.prazo.value); /* NOT NULL column: empty = keep saved value */ await salvarForn(f.id, c); Object.assign(f, c); toast('Salvo.'); desenhar(); $(`#lista form[data-id="${CSS.escape(String(f.id))}"]`)?.classList.add('salvo'); } catch (e) { toast(e.message); b.disabled = false; } };
 }
 const OC = 'compras-ocultos'; // supplier keys hidden from "O que subiu" on this device (not resale: market, gas station); nothing is deleted
 const ocultos = () => { try { return JSON.parse(localStorage.getItem(OC) || '[]'); } catch (_) { return []; } };

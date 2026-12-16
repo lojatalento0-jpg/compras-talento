@@ -34,3 +34,17 @@ export function subiram(linhas, min = 0.10) {
   }
   return out.sort((a, b) => b.variacao - a.variacao);
 }
+
+// One product -> every supplier that sells it: purchase history merged with the product<->supplier list.
+// hist = purchase rows, rels = [{fornecedor_id, prazo_dias, qtd_embalagem}], acha(chave, nome) -> supplier row or undefined.
+// Price per unit = last price / units per box (qtd_embalagem, empty = 1). Cheapest per unit first; suppliers never bought from come last.
+export function comparar(hist, rels, acha) {
+  const emb = (f) => Number((rels.find((r) => f && String(r.fornecedor_id) === String(f.id)) || {}).qtd_embalagem) || 1;
+  const prazo = (f) => { const r = rels.find((x) => f && String(x.fornecedor_id) === String(f.id)); return (r && r.prazo_dias) ?? (f && f.prazo_dias) ?? null; };
+  const com = resumo(hist).map((r) => { const f = acha(r.chave, r.fornecedor), e = emb(f); return { ...r, forn: f || null, emb: e, porUn: r.ultimo.preco / e, prazo: prazo(f) }; })
+    .sort((a, b) => a.porUn - b.porUn);
+  const vistos = new Set(com.filter((c) => c.forn).map((c) => String(c.forn.id)));
+  const sem = rels.filter((r) => !vistos.has(String(r.fornecedor_id))).map((r) => ({ forn: acha(null, null, r.fornecedor_id) || null, prazo: r.prazo_dias ?? null })).filter((s) => s.forn)
+    .map((s) => ({ ...s, fornecedor: s.forn.nome, ultimo: null, prazo: s.prazo ?? s.forn.prazo_dias ?? null }));
+  return [...com, ...sem];
+}

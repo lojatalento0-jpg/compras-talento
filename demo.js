@@ -25,7 +25,7 @@ const PRECOS = {
   30510: { alfa: [41, 39.9], delta: [38.5, 40.2], gama: [42, 42] },
   40001: { alfa: [9.5, 9.9], beta: [10.2, 9.7], mod: [9.6] },
   50010: { alfa: [4.8, 4.5], beta: [4.2, 14.5], delta: [4.4, 4.4] },
-  50020: { alfa: [2.9, 3.1], gama: [3, 2.85], beta: [3.2, 3.2] },
+  50020: { alfa: [2.9, 3.1], gama: [3, 2.85], beta: [3.2, 3.2], delta: [27.5] }, // delta sells a box of 10
   50030: { alfa: [289, 279], beta: [275, 312], gama: [282, 282] },
   50040: { alfa: [219, 256], delta: [231, 224], beta: [215, 215] },
   50050: { alfa: [7.9, 7.5], beta: [7.2, 7.8], gama: [8.1, 7.4] },
@@ -49,6 +49,10 @@ export const historico = async (cod) => [...SEMENTE, ...deNotas()].filter((r) =>
 
 const FORN = Object.values(F).map(([, nome], i) => ({ id: 'd' + i, nome, whatsapp: i < 4 ? '(11) 90000-000' + (i + 1) : '', prazo_dias: 5, codigo_highsoft: null }));
 export const listarFornecedores = async () => FORN;
+// product<->supplier list (the real one comes from the owner's sheet); delta sells 50020 by the box of 10; some suppliers never bought from
+const REL = { 50020: [['d3', 10]], 10240: [['d3', 1]], 10241: [['d1', 1], ['d2', 1]], 30500: [['d3', 1]] };
+export const relacoes = async (cod) => [...Object.keys(PRECOS[cod] || {}).map((k) => ({ fornecedor_id: 'd' + Object.keys(F).indexOf(k) })), ...(REL[cod] || []).map(([id, e]) => ({ fornecedor_id: id, qtd_embalagem: e }))]
+  .reduce((a, r) => { const x = a.find((y) => y.fornecedor_id === r.fornecedor_id); x ? Object.assign(x, r) : a.push(r); return a; }, []);
 export const salvarFornecedor = async (id, campos) => { Object.assign(FORN.find((f) => f.id === id), campos); };
 
 export const todas = async () => [...SEMENTE, ...deNotas()];
