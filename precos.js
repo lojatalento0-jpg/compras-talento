@@ -1,0 +1,36 @@
+// Pure: raw purchase rows -> one entry per supplier+unit, cheapest last price first.
+export function resumo(linhas) {
+  const por = new Map();
+  for (const l of linhas) {
+    const k = l.cnpj_fornecedor + '|' + l.unidade;
+    if (!por.has(k)) por.set(k, { chave: l.cnpj_fornecedor, fornecedor: l.fornecedor, unidade: l.unidade, compras: [] });
+    por.get(k).compras.push({ data: l.data, nf: l.nf, preco: Number(l.preco) });
+  }
+  return [...por.values()].map((f) => {
+    f.compras.sort((a, b) => String(a.data).localeCompare(String(b.data)) || a.nf.localeCompare(b.nf));
+    const u = f.compras.at(-1), p = f.compras.at(-2);
+    return { ...f, ultimo: u, variacao: p ? (u.preco - p.preco) / p.preco : null };
+  }).sort((a, b) => a.ultimo.preco - b.ultimo.preco);
+}
+
+// Brazilian number -> wa.me link; null when it can't be a phone. shortcut: assumes BR numbers only.
+export function linkZap(fone, texto) {
+  let d = String(fone || '').replace(/\D/g, '');
+  if (d.length < 10) return null;
+  if (!(d.startsWith('55') && d.length >= 12)) d = '55' + d;
+  return 'https://wa.me/' + d + '?text=' + encodeURIComponent(texto);
+}
+
+// Same product + supplier + unit whose last price is above the previous one by more than `min` (0.10 = 10%), biggest rise first.
+export function subiram(linhas, min = 0.10) {
+  const por = new Map();
+  for (const l of linhas) { const k = [l.codigo_interno, l.cnpj_fornecedor, l.unidade].join('|'); if (!por.has(k)) por.set(k, []); por.get(k).push(l); }
+  const out = [];
+  for (const g of por.values()) {
+    g.sort((a, b) => String(a.data).localeCompare(String(b.data)) || String(a.nf).localeCompare(String(b.nf)));
+    const u = g.at(-1), p = g.at(-2); if (!p) continue;
+    const v = (Number(u.preco) - Number(p.preco)) / Number(p.preco);
+    if (v > min) out.push({ codigo: u.codigo_interno, fornecedor: u.fornecedor, unidade: u.unidade, antes: Number(p.preco), agora: Number(u.preco), variacao: v, data: u.data, nf: u.nf });
+  }
+  return out.sort((a, b) => b.variacao - a.variacao);
+}

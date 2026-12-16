@@ -1,0 +1,55 @@
+// Demo data, in memory only (no network). Same codes as the Conferência demo catalog so the link scene works.
+// Link scene: notes already checked in the Conferência demo (same origin, localStorage 'conf-demo-v2') show up as extra history rows.
+const PRODUTOS = [
+  ['10231', 'TUBO PVC SOLDAVEL 50MM 6M', 'TIGRE', 'BR'], ['10232', 'TUBO PVC SOLDAVEL 25MM 6M', 'TIGRE', 'BR'],
+  ['10240', 'JOELHO 90 SOLDAVEL 50MM', 'TIGRE', 'UN'], ['10241', 'JOELHO 90 SOLDAVEL 25MM', 'TIGRE', 'UN'],
+  ['10310', 'TUBO ESGOTO 100MM 6M', 'AMANCO', 'BR'], ['20110', 'CIMENTO CP II 50KG', 'VOTORAN', 'SC'],
+  ['20115', 'ARGAMASSA AC-I 20KG', 'QUARTZOLIT', 'SC'], ['30500', 'TORNEIRA JARDIM 1/2 METAL', 'DOCOL', 'UN'],
+  ['30510', 'REGISTRO GAVETA 3/4', 'DOCOL', 'UN'], ['40001', 'COLA PVC 175G', 'TIGRE', 'UN'],
+  ['50010', 'FITA VEDA ROSCA 18MM X 50M', 'EXEMPLO', 'UN'], ['50020', 'LUVA SOLDAVEL 50MM', 'TIGRE', 'UN'],
+  ['50030', 'TINTA ACRILICA BRANCA 18L', 'EXEMPLO', 'LT'], ['50040', 'FIO FLEXIVEL 2,5MM 100M', 'EXEMPLO', 'RL'],
+  ['50050', 'LAMPADA LED 9W BRANCA', 'EXEMPLO', 'UN'],
+].map(([codigo_interno, descricao, marca, unidade]) => ({ codigo_interno, descricao, marca, unidade }));
+const F = { alfa: ['alfa', 'Fornecedor Alfa'], beta: ['beta', 'Fornecedor Beta'], gama: ['gama', 'Fornecedor Gama'], delta: ['delta', 'Fornecedor Delta'],
+  exe: ['00000000000191', 'DISTRIBUIDORA EXEMPLO LTDA'], mod: ['11222333000181', 'FERRAGENS MODELO LTDA'] };
+// product -> supplier -> prices, oldest first (last one = latest purchase)
+const PRECOS = {
+  10231: { alfa: [57.2, 56.8], beta: [59.9, 62.4], gama: [55.3, 54.9], exe: [55.4] },
+  10232: { alfa: [29.9, 34.5], beta: [30.4, 30.4], gama: [28.7, 27.9] },
+  10240: { alfa: [3.4, 3.3], beta: [3.1, 3.25], gama: [3.6, 3.55], exe: [3.0] },
+  10241: { alfa: [1.8, 1.7], beta: [1.95, 2.1], delta: [1.6, 1.6] },
+  10310: { alfa: [88, 99], gama: [84.9, 83.2], delta: [90, 90] },
+  20110: { alfa: [35.4, 36.2], beta: [34.9, 39.9], mod: [34.5] },
+  20115: { alfa: [18.9, 18.2], gama: [17.8, 18.4], exe: [16.9] },
+  30500: { alfa: [33.5, 34.9], beta: [35, 33.8], gama: [31.9, 31.9], exe: [31.5] },
+  30510: { alfa: [41, 39.9], delta: [38.5, 40.2], gama: [42, 42] },
+  40001: { alfa: [9.5, 9.9], beta: [10.2, 9.7], mod: [9.6] },
+  50010: { alfa: [4.8, 4.5], beta: [4.2, 4.6], delta: [4.4, 4.4] },
+  50020: { alfa: [2.9, 3.1], gama: [3, 2.85], beta: [3.2, 3.2] },
+  50030: { alfa: [289, 279], beta: [275, 312], gama: [282, 282] },
+  50040: { alfa: [219, 256], delta: [231, 224], beta: [215, 215] },
+  50050: { alfa: [7.9, 7.5], beta: [7.2, 7.8], gama: [8.1, 7.4] },
+};
+const dia = (n) => new Date(Date.UTC(2026, 10, 28) - n * 864e5).toISOString().slice(0, 10); // all seeds end by 2026-11-28
+let nf = 4000;
+const SEMENTE = Object.entries(PRECOS).flatMap(([cod, forns]) => Object.entries(forns).flatMap(([k, ps], j) => ps.map((preco, i) => ({
+  codigo_interno: cod, cnpj_fornecedor: F[k][0], fornecedor: F[k][1], unidade: PRODUTOS.find((p) => p.codigo_interno === cod).unidade,
+  data: dia((ps.length - 1 - i) * 38 + j * 3), nf: String(nf++), preco }))));
+function deNotas() { // conferred notes from the Conferência demo (same origin only)
+  let s = null; try { s = JSON.parse(localStorage.getItem('conf-demo-v2') || 'null'); } catch (_) {}
+  return ((s && s.notas) || []).filter((n) => n.status === 'conferida' || n.status === 'lancada').flatMap((n) => n.itens.filter((i) => i.codigo_interno).map((i) => ({
+    codigo_interno: i.codigo_interno, cnpj_fornecedor: n.cnpj_fornecedor, fornecedor: n.fornecedor,
+    unidade: (PRODUTOS.find((p) => p.codigo_interno === i.codigo_interno) || {}).unidade || i.unidade,
+    data: String(n.emitida_em || n.criado_em || '2026-12-10').slice(0, 10), nf: String(n.numero || 'notinha'), preco: Number(i.valor_unit) })));
+}
+const norm = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+export const buscar = async (q) => { const ws = norm(q).split(/\s+/).filter(Boolean);
+  return PRODUTOS.filter((p) => ws.every((w) => norm(p.descricao + ' ' + p.codigo_interno + ' ' + p.marca).includes(w))).slice(0, 20); };
+export const historico = async (cod) => [...SEMENTE, ...deNotas()].filter((r) => r.codigo_interno === cod);
+
+const FORN = Object.values(F).map(([, nome], i) => ({ id: 'd' + i, nome, whatsapp: i < 4 ? '(11) 90000-000' + (i + 1) : '', prazo_dias: 5, codigo_highsoft: null }));
+export const listarFornecedores = async () => FORN;
+export const salvarFornecedor = async (id, campos) => { Object.assign(FORN.find((f) => f.id === id), campos); };
+
+export const todas = async () => [...SEMENTE, ...deNotas()];
+export const nomes = async (cods) => Object.fromEntries(PRODUTOS.filter((p) => cods.includes(p.codigo_interno)).map((p) => [p.codigo_interno, p.descricao]));
