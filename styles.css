@@ -123,7 +123,7 @@ details.it .de-para { font-size: 18px; color: var(--mut); } details.it .de-para 
 
 /* follow the page: targets stop below the sticky header; "Topo" shortcut on long lists */
 h2, #cot, details.it { scroll-margin-top: 128px; }
-#topo { position: fixed; right: max(14px, env(safe-area-inset-right)); bottom: max(14px, env(safe-area-inset-bottom)); z-index: 6; min-width: 64px; box-shadow: 0 6px 18px rgba(0,0,0,.3); background: linear-gradient(135deg, #14232c, #0e4452); color: #fff; border: 0; }
+#topo { min-width: 64px; background: linear-gradient(135deg, #14232c, #0e4452); color: #fff; border: 2px solid rgba(255,255,255,.55); }
 
 /* suspect unit (maybe a box price) + units-per-box editor + undo */
 .forn.susp { background: linear-gradient(135deg, #eef0f3, #dfe3e9); border-left-color: #6b7686; color: #10141a; } .chip-conf { display: inline-block; padding: 2px 10px; border-radius: 999px; background: #4b5565; color: #fff; font-weight: 800; font-size: 13px; }

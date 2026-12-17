@@ -101,7 +101,7 @@ function grafico(compras) { // price line over time; one point = nothing to draw
 }
 const rolar = (el, bloco = 'start') => el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: bloco }); // follow the user: never leave new content off screen
 document.addEventListener('toggle', (e) => { if (e.target.matches && e.target.matches('details.it') && e.target.open) rolar(e.target, 'nearest'); }, true); // opened card in "O que subiu"
-{ const t = document.createElement('button'); t.id = 'topo'; t.type = 'button'; t.hidden = true; t.className = 'btn'; t.setAttribute('aria-label', 'Voltar ao topo'); t.textContent = '↑ Topo'; document.body.append(t);
+{ const t = document.createElement('button'); t.id = 'topo'; t.type = 'button'; t.hidden = true; t.className = 'btn'; t.setAttribute('aria-label', 'Voltar ao topo'); t.textContent = '↑ Topo'; document.querySelector('.top').insertBefore(t, document.querySelector('#nav')); // in the sticky header: never covers list buttons
   t.onclick = () => window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   addEventListener('scroll', () => { t.hidden = scrollY < 700; }, { passive: true }); }
 function cotar(box, lista, msg, bt) { // one WhatsApp chat at a time; the person sends each message. Nothing is sent from here.
