@@ -52,7 +52,7 @@ async function salvarForn(id, campos) { // RLS no-op answers 200 with [] -> trea
   if (!r || !r.length) throw new Error('Sem permissão para salvar.');
 }
 async function promover(id, depois) { // one click: mark as real supplier; "Desfazer" puts the previous mark back
-  const fs = await forns(), f = fs.find((x) => String(x.id) === String(id)); if (!f || !confirm(`Marcar "${f.nome}" como fornecedor? Ele passa a entrar na comparação e em "O que subiu".`)) return;
+  const fs = await forns(), f = fs.find((x) => String(x.id) === String(id)); if (!f || !confirm(`Marcar "${f.nome}" como fornecedor? Ele passa a entrar na comparação.`)) return;
   const antes = f.e_fornecedor ?? null;
   try { await salvarForn(f.id, { e_fornecedor: true }); f.e_fornecedor = true; PEND = { t: `${f.nome} agora é fornecedor.`, fn: async () => { await salvarForn(f.id, { e_fornecedor: antes }); f.e_fornecedor = antes; } }; depois(); }
   catch (e) { toast(/400/.test(e.message) ? 'Falta aplicar a migração e_fornecedor no banco.' : e.message); } }
@@ -121,7 +121,7 @@ async function telaPrecos(cod, nome, topo = true) {
   document.querySelectorAll('.prod.sel').forEach((e) => e.classList.remove('sel')); const b = document.querySelector(`button[data-cod="${CSS.escape(cod)}"]`); if (b) b.closest('.prod').classList.add('sel');
   try {
     const fs = await forns().catch(() => []), ach = achaForn(fs), hist = await historico(cod), rels = await relacoes(cod), r = comparar(hist.filter((h) => ehForn(ach(h.cnpj_fornecedor, h.fornecedor))), rels, ach), outras = comparar(hist.filter((h) => !ehForn(ach(h.cnpj_fornecedor, h.fornecedor))), [], ach), msg = `Olá, tudo bem? Preciso de uma cotação de ${nome}. Qual o valor que está hoje?`;
-    const zap = (f) => { const l = f.forn && linkZap(f.forn.whatsapp, msg); return l ? `<a class="btn peq zap" href="${esc(l)}" target="_blank" rel="noopener">WhatsApp</a>` : '<small class="meta">sem WhatsApp (aba Fornecedores)</small>'; };
+    const zap = (f) => { const l = f.forn && linkZap(f.forn.whatsapp, msg); return l ? `<a class="btn peq zap" href="${esc(l)}" target="_blank" rel="noopener">WhatsApp</a>` : (f.forn ? `<button type="button" class="btn peq" data-cad="${esc(f.forn.nome)}">Sem WhatsApp: cadastrar</button>` : '<small class="meta">sem cadastro de fornecedor</small>'); };
     const caixa = (f) => f.forn ? `<details class="cx"><summary>Unidades por caixa${f.emb > 1 ? ' (hoje ' + f.emb + ')' : ''}</summary><form class="cxf" data-f="${esc(f.forn.id)}" data-e="${f.emb}"><label>Quantas unidades vêm na caixa?<input name="emb" type="number" min="1" max="10000" step="1" inputmode="numeric" value="${f.emb > 1 ? f.emb : ''}" placeholder="vazio = vem solto"></label><button class="btn peq" type="submit">Salvar</button></form></details>` : '';
     const pz = (f) => f.prazo != null ? `entrega em ${f.prazo} dias` : 'prazo não informado';
     const pedir = r.filter((f) => f.forn && linkZap(f.forn.whatsapp, ''));
@@ -131,6 +131,7 @@ async function telaPrecos(cod, nome, topo = true) {
       const cx = f.emb > 1 ? ` · ${brl(f.ultimo.preco)} a caixa de ${f.emb}` : '';
       const eh = k === 0 && !f.suspeito; return `<div class="forn ${eh ? 'menor' : ''} ${f.suspeito ? 'susp' : ''}" style="--i:${k}"><div class="forn-cab"><b class="fn">${selo(f.fornecedor)}${esc(f.fornecedor)}</b><span class="preco">${brl(f.porUn)} / ${esc(f.unidade)}</span></div>
         <small>${f.suspeito ? '<span class="chip-conf">confira a unidade · pode ser caixa</span> ' : ''}${eh ? '✔ menor preço por unidade · ' : ''}${fdata(f.ultimo.data)} · NF ${esc(f.ultimo.nf)}${cx} · ${pz(f)}</small><div class="linha">${seta}${zap(f)}</div>${grafico(f.compras)}${caixa(f)}</div>`; }).join('') + '<p class="meta">Preço da última nota de cada fornecedor. Compare só a mesma unidade.</p>' + (outras.length ? `<details class="outras"><summary>Outras entradas (clientes/devoluções?) · ${outras.length}</summary><p class="meta">Quem não é fornecedor da planilha nem foi marcado. Fica fora da comparação. Se for fornecedor de verdade, promova.</p>${outras.map((o) => `<div class="forn sem"><div class="forn-cab"><b class="fn">${selo(o.fornecedor)}${esc(o.fornecedor)}</b><span class="preco">${brl(o.ultimo.preco)} / ${esc(o.unidade)}</span></div><small>${fdata(o.ultimo.data)} · NF ${esc(o.ultimo.nf)}</small>${o.forn ? `<div class="linha"><span></span><button type="button" class="btn peq" data-prom="${esc(o.forn.id)}">É fornecedor: promover</button></div>` : ''}</div>`).join('')}</details>` : '');
+    alvo.querySelectorAll('button[data-cad]').forEach((b) => { b.onclick = () => telaForn(b.dataset.cad); }); // opens Fornecedores filtered on this supplier, WhatsApp field focused
     alvo.querySelectorAll('button[data-prom]').forEach((b) => { b.onclick = () => promover(b.dataset.prom, () => telaPrecos(cod, nome, false)); });
     if (PEND) { const p = PEND; PEND = null; alvo.querySelector('h2').insertAdjacentHTML('afterend', `<p class="desf" role="status">${esc(p.t)} <button type="button" class="btn peq">Desfazer</button></p>`); alvo.querySelector('.desf button').onclick = async () => { try { await p.fn(); toast('Desfeito.'); telaPrecos(cod, nome, false); } catch (e) { toast(e.message); } }; }
     alvo.querySelectorAll('.cxf').forEach((fm) => { fm.onsubmit = async (ev) => { ev.preventDefault(); const fid = fm.dataset.f, antes = Number(fm.dataset.e) > 1 ? Number(fm.dataset.e) : null, nv = fm.emb.value === '' ? null : Number(fm.emb.value), nm = (r.find((x) => x.forn && String(x.forn.id) === fid) || {}).fornecedor;
@@ -141,9 +142,9 @@ async function telaPrecos(cod, nome, topo = true) {
   } catch (e) { toast(e.message); }
 }
 let FT = 'forn'; // Fornecedores tab filter: real suppliers by default
-async function telaForn() {
+async function telaForn(nome = '') {
   $('#sair').hidden = DEMO; abas('forn'); $('#main').classList.remove('duas');
-  $('#main').innerHTML = '<label>Fornecedor<input type="search" id="qf" placeholder="nome do fornecedor" autocomplete="off"></label><div class="barra" id="ft"></div><p class="meta" id="cont">Carregando…</p><div id="lista">' + sk(4, 'alto') + '</div>'; $('#main').classList.remove('anim');
+  $('#main').innerHTML = '<label>Fornecedor<input type="search" id="qf" placeholder="nome do fornecedor" autocomplete="off"></label><div class="barra" id="ft"></div><p class="meta" id="cont">Carregando…</p><div id="lista">' + sk(4, 'alto') + '</div>'; $('#main').classList.remove('anim'); $('#qf').value = nome; if (nome) FT = 'todos';
   let fs; try { fs = await forns(); } catch (e) { return toast(e.message); }
   const desenhar = () => {
     const nF = fs.filter(ehForn).length, nO = fs.length - nF;
@@ -155,7 +156,7 @@ async function telaForn() {
       <label>Prazo (dias)<input name="prazo" type="number" min="0" max="365" value="${esc(f.prazo_dias ?? '')}"></label>
       <button class="btn" type="submit">Salvar</button>${f.e_fornecedor === true && !f.ligado ? `<button class="btn" type="button" data-desm="${esc(f.id)}">Voltar para outras entradas</button>` : ''}${ehForn(f) ? '' : `<button class="btn" type="button" data-prom="${esc(f.id)}">É fornecedor: promover</button>`}</form>`; }).join('');
   };
-  $('#qf').oninput = desenhar; $('#ft').onclick = (ev) => { const b = ev.target.closest('button[data-ft]'); if (b) { FT = b.dataset.ft; desenhar(); } }; $('#lista').addEventListener('click', (ev) => { const b = ev.target.closest('button[data-prom]'); if (b) promover(b.dataset.prom, () => { PEND = null; desenhar(); toast('Marcado como fornecedor.'); }); const u = ev.target.closest('button[data-desm]'); if (u) { const f = fs.find((x) => String(x.id) === u.dataset.desm); salvarForn(f.id, { e_fornecedor: null }).then(() => { f.e_fornecedor = null; desenhar(); toast('Voltou para outras entradas.'); }).catch((e) => toast(e.message)); } }); desenhar(); $('#qf').focus();
+  $('#qf').oninput = desenhar; $('#ft').onclick = (ev) => { const b = ev.target.closest('button[data-ft]'); if (b) { FT = b.dataset.ft; desenhar(); } }; $('#lista').addEventListener('click', (ev) => { const b = ev.target.closest('button[data-prom]'); if (b) promover(b.dataset.prom, () => { PEND = null; desenhar(); toast('Marcado como fornecedor.'); }); const u = ev.target.closest('button[data-desm]'); if (u) { const f = fs.find((x) => String(x.id) === u.dataset.desm); salvarForn(f.id, { e_fornecedor: null }).then(() => { f.e_fornecedor = null; desenhar(); toast('Voltou para outras entradas.'); }).catch((e) => toast(e.message)); } }); desenhar(); (nome && $('#lista input[name=whatsapp]') || $('#qf')).focus();
   $('#lista').onsubmit = async (ev) => { ev.preventDefault(); const fm = ev.target, f = fs.find((x) => String(x.id) === fm.dataset.id), b = fm.querySelector('button');
     b.disabled = true; try { const c = { whatsapp: fm.whatsapp.value.trim() || null }; if (fm.prazo.value !== '') c.prazo_dias = Number(fm.prazo.value); /* NOT NULL column: empty = keep saved value */ await salvarForn(f.id, c); Object.assign(f, c); toast('Salvo.'); desenhar(); $(`#lista form[data-id="${CSS.escape(String(f.id))}"]`)?.classList.add('salvo'); } catch (e) { toast(e.message); b.disabled = false; } };
 }
@@ -202,10 +203,10 @@ async function telaSubiu(animar = true) {
   } catch (e) { $('#resumo').innerHTML = vazioBox('erro', 'Não deu para carregar agora. Confira a internet e tente de novo.'); $('#lista').innerHTML = ''; toast(e.message); }
 }
 async function iniciar() {
-  if (DEMO) return telaSubiu();
+  if (DEMO) return telaBusca();
   if (!sess) return telaLogin();
   try { if (!(await temAcesso())) { guardar(null); return telaLogin('Este login não tem acesso a Compras.'); } } catch (e) { return telaLogin(e.message); }
-  telaSubiu();
+  telaBusca(); // landing = Produtos; telaSubiu kept but no tab (user decision 17/12: report, not a task)
 }
 $('#nav').onclick = (ev) => { const b = ev.target.closest('button[data-aba]'); if (b) (b.dataset.aba === 'forn' ? telaForn : b.dataset.aba === 'subiu' ? telaSubiu : telaBusca)(); };
 $('#sair').onclick = () => { guardar(null); telaLogin(); };
