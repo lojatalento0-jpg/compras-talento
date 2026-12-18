@@ -21,7 +21,9 @@ async function rest(path, opt = {}, retry = true) {
   const t = await r.text(); return t ? JSON.parse(t) : null;
 }
 const buscar = (q) => DEMO ? D.buscar(q) : rest('/rest/v1/rpc/buscar_produto_rapido', { method: 'POST', body: JSON.stringify({ q, limite: 20 }) });
-const historico = (cod) => DEMO ? D.historico(cod) : rest('/rest/v1/precos_historico?codigo_interno=eq.' + encodeURIComponent(cod) + '&select=*');
+const memo = (m, k, f) => m.get(k) || m.set(k, f().catch((e) => { m.delete(k); throw e; })).get(k); // shortcut: cache lives until the page reloads (Ctrl+F5 shows new purchases)
+const HIST = new Map(), REL = new Map();
+const historico = (cod) => memo(HIST, cod, async () => DEMO ? D.historico(cod) : rest('/rest/v1/precos_historico?codigo_interno=eq.' + encodeURIComponent(cod) + '&select=*'));
 async function todas() { // whole history, paged: the server caps one answer at 1000 rows
   if (DEMO) return D.todas();
   const out = []; for (let o = 0; ; o += 1000) { const r = await rest('/rest/v1/precos_historico?select=*&order=codigo_interno,cnpj_fornecedor,data,nf&limit=1000&offset=' + o); out.push(...r); if (r.length < 1000) return out; }
@@ -40,10 +42,11 @@ const selo = (nome) => { let h = 0; for (const ch of String(nome)) h = (h * 31 +
 const norm = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 let FORN = null; // supplier list, loaded once; edits update these objects in place
 const FSEL = 'id,nome,whatsapp,prazo_dias,codigo_highsoft';
-async function ligadosIds() { const s = new Set(); try { for (let o = 0; ; o += 1000) { const p = await rest('/rest/v1/compras_produto_fornecedor?select=fornecedor_id&order=codigo_interno,fornecedor_id&limit=1000&offset=' + o); p.forEach((x) => s.add(String(x.fornecedor_id))); if (p.length < 1000) break; } } catch (_) {} return s; }
-const forns = async () => FORN || (FORN = DEMO ? await D.listarFornecedores() : await (async () => {
+async function ligadosIds() { const s = new Set(); try { (await rest('/rest/v1/compras_fornecedores_ligados?select=fornecedor_id')).forEach((x) => s.add(String(x.fornecedor_id))); return s; } catch (_) {} // one request; old paged read below is the fallback
+  try { for (let o = 0; ; o += 1000) { const p = await rest('/rest/v1/compras_produto_fornecedor?select=fornecedor_id&order=codigo_interno,fornecedor_id&limit=1000&offset=' + o); p.forEach((x) => s.add(String(x.fornecedor_id))); if (p.length < 1000) break; } } catch (_) {} return s; }
+const forns = () => FORN || (FORN = (DEMO ? D.listarFornecedores() : (async () => {
   const q = (c) => rest('/rest/v1/compras_fornecedores?select=' + FSEL + c + '&ativo=eq.true&order=nome&limit=1000'); // e_fornecedor column may not exist yet
-  const [fs, lig] = [await q(',e_fornecedor').catch(() => q('')), await ligadosIds()]; fs.forEach((f) => { f.ligado = lig.has(String(f.id)); }); return fs; })());
+  const [fs, lig] = await Promise.all([q(',e_fornecedor').catch(() => q('')), ligadosIds()]); fs.forEach((f) => { f.ligado = lig.has(String(f.id)); }); return fs; })()).catch((e) => { FORN = null; throw e; })); // promise shared: preload and first product never load twice
 // real supplier = linked to a product in the sheet load OR marked by hand; everything else (customers' returns, one-offs) is "outras entradas". Unknown supplier (XML note) counts as real.
 const ehForn = (f) => !f || f.e_fornecedor === true || f.ligado === true;
 async function salvarForn(id, campos) { // RLS no-op answers 200 with [] -> treat as "no permission"
@@ -57,6 +60,7 @@ async function promover(id, depois) { // one click: mark as real supplier; "Desf
   try { await salvarForn(f.id, { e_fornecedor: true }); f.e_fornecedor = true; PEND = { t: `${f.nome} agora é fornecedor.`, fn: async () => { await salvarForn(f.id, { e_fornecedor: antes }); f.e_fornecedor = antes; } }; depois(); }
   catch (e) { toast(/400/.test(e.message) ? 'Falta aplicar a migração e_fornecedor no banco.' : e.message); } }
 async function salvarEmb(cod, fid, v) { // upsert one product<->supplier row; v = units per box or null
+  REL.delete(cod); // next open reads the saved box size
   if (DEMO) return D.salvarEmbalagem(cod, fid, v);
   const r = await rest('/rest/v1/compras_produto_fornecedor?on_conflict=codigo_interno,fornecedor_id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=representation' }, body: JSON.stringify([{ codigo_interno: cod, fornecedor_id: fid, qtd_embalagem: v }]) });
   if (!r || !r.length) throw new Error('Sem permissão para salvar.');
@@ -65,7 +69,7 @@ let PEND = null; // undo hint shown once after saving units per box
 let LINHAS = null; // cached for the session; the list is recomputed on the % filter
 const achaForn = (fs) => (chave, nome, id) => id != null ? fs.find((y) => String(y.id) === String(id)) : fs.find((y) => y.codigo_highsoft && 'hs:' + y.codigo_highsoft === chave) || fs.find((y) => norm(y.nome) === norm(nome));
 const zapDe = (fs, chave, nome, texto) => { const x = achaForn(fs)(chave, nome); return x && linkZap(x.whatsapp, texto); };
-const relacoes = (cod) => DEMO ? D.relacoes(cod) : rest('/rest/v1/compras_produto_fornecedor?codigo_interno=eq.' + encodeURIComponent(cod) + '&ativo=eq.true&select=*').catch(() => []); // list may be empty or not loaded yet
+const relacoes = (cod) => memo(REL, cod, async () => DEMO ? D.relacoes(cod) : rest('/rest/v1/compras_produto_fornecedor?codigo_interno=eq.' + encodeURIComponent(cod) + '&ativo=eq.true&select=*').catch(() => [])); // list may be empty or not loaded yet
 const abas = (a) => { $('#nav').hidden = false; document.querySelectorAll('#nav button').forEach((b) => b.setAttribute('aria-current', b.dataset.aba === a ? 'page' : 'false')); };
 const temAcesso = async () => (await rest('/rest/v1/compras_usuarios?select=user_id')).length > 0; // RLS: only own row is visible
 
@@ -120,7 +124,7 @@ async function telaPrecos(cod, nome, topo = true) {
   { const h = alvo.querySelector('h2'); h.tabIndex = -1; h.focus({ preventScroll: true }); if (topo) rolar(h); } // tapped "Ver preços" far down the list: bring the product panel into view
   document.querySelectorAll('.prod.sel').forEach((e) => e.classList.remove('sel')); const b = document.querySelector(`button[data-cod="${CSS.escape(cod)}"]`); if (b) b.closest('.prod').classList.add('sel');
   try {
-    const fs = await forns().catch(() => []), ach = achaForn(fs), hist = await historico(cod), rels = await relacoes(cod), r = comparar(hist.filter((h) => ehForn(ach(h.cnpj_fornecedor, h.fornecedor))), rels, ach), outras = comparar(hist.filter((h) => !ehForn(ach(h.cnpj_fornecedor, h.fornecedor))), [], ach), msg = `Olá, tudo bem? Preciso de uma cotação de ${nome}. Qual o valor que está hoje?`;
+    const [fs, hist, rels] = await Promise.all([forns().catch(() => []), historico(cod), relacoes(cod)]), ach = achaForn(fs), r = comparar(hist.filter((h) => ehForn(ach(h.cnpj_fornecedor, h.fornecedor))), rels, ach), outras = comparar(hist.filter((h) => !ehForn(ach(h.cnpj_fornecedor, h.fornecedor))), [], ach), msg = `Olá, tudo bem? Preciso de uma cotação de ${nome}. Qual o valor que está hoje?`;
     const zap = (f) => { const l = f.forn && linkZap(f.forn.whatsapp, msg); return l ? `<a class="btn peq zap" href="${esc(l)}" target="_blank" rel="noopener">WhatsApp</a>` : (f.forn ? `<button type="button" class="btn peq" data-cad="${esc(f.forn.nome)}">Sem WhatsApp: cadastrar</button>` : '<small class="meta">sem cadastro de fornecedor</small>'); };
     const caixa = (f) => f.forn ? `<details class="cx"><summary>Unidades por caixa${f.emb > 1 ? ' (hoje ' + f.emb + ')' : ''}</summary><form class="cxf" data-f="${esc(f.forn.id)}" data-e="${f.emb}"><label>Quantas unidades vêm na caixa?<input name="emb" type="number" min="1" max="10000" step="1" inputmode="numeric" value="${f.emb > 1 ? f.emb : ''}" placeholder="vazio = vem solto"></label><button class="btn peq" type="submit">Salvar</button></form></details>` : '';
     const pz = (f) => f.prazo != null ? `entrega em ${f.prazo} dias` : 'prazo não informado';
@@ -130,7 +134,7 @@ async function telaPrecos(cod, nome, topo = true) {
       if (!f.ultimo) return `<div class="forn sem" style="--i:${k}"><div class="forn-cab"><b class="fn">${selo(f.fornecedor)}${esc(f.fornecedor)}</b><span class="preco sempreco">sem preço ainda</span></div><small>${pz(f)}</small><div class="linha"><small>Nunca compramos deste fornecedor.</small>${zap(f)}</div></div>`;
       const cx = f.emb > 1 ? ` · ${brl(f.ultimo.preco)} a caixa de ${f.emb}` : '';
       const eh = k === 0 && !f.suspeito; return `<div class="forn ${eh ? 'menor' : ''} ${f.suspeito ? 'susp' : ''}" style="--i:${k}"><div class="forn-cab"><b class="fn">${selo(f.fornecedor)}${esc(f.fornecedor)}</b><span class="preco">${brl(f.porUn)} / ${esc(f.unidade)}</span></div>
-        <small>${f.suspeito ? '<span class="chip-conf">confira a unidade · pode ser caixa</span> ' : ''}${eh ? '✔ menor preço por unidade · ' : ''}${fdata(f.ultimo.data)} · NF ${esc(f.ultimo.nf)}${cx} · ${pz(f)}</small><div class="linha">${seta}${zap(f)}</div>${grafico(f.compras)}${caixa(f)}</div>`; }).join('') + '<p class="meta">Preço da última nota de cada fornecedor. Compare só a mesma unidade.</p>' + (outras.length ? `<details class="outras"><summary>Outras entradas (clientes/devoluções?) · ${outras.length}</summary><p class="meta">Quem não é fornecedor da planilha nem foi marcado. Fica fora da comparação. Se for fornecedor de verdade, promova.</p>${outras.map((o) => `<div class="forn sem"><div class="forn-cab"><b class="fn">${selo(o.fornecedor)}${esc(o.fornecedor)}</b><span class="preco">${brl(o.ultimo.preco)} / ${esc(o.unidade)}</span></div><small>${fdata(o.ultimo.data)} · NF ${esc(o.ultimo.nf)}</small>${o.forn ? `<div class="linha"><span></span><button type="button" class="btn peq" data-prom="${esc(o.forn.id)}">É fornecedor: promover</button></div>` : ''}</div>`).join('')}</details>` : '');
+        <small>${f.suspeito ? '<span class="chip-conf">confira a unidade · pode ser caixa</span> ' : ''}${eh ? '✔ menor preço por unidade · ' : ''}${fdata(f.ultimo.data)}${f.ultimo.nf ? ' · NF ' + esc(f.ultimo.nf) : ''}${cx} · ${pz(f)}</small><div class="linha">${seta}${zap(f)}</div>${grafico(f.compras)}${caixa(f)}</div>`; }).join('') + '<p class="meta">Preço da última nota de cada fornecedor. Compare só a mesma unidade.</p>' + (outras.length ? `<details class="outras"><summary>Outras entradas (clientes/devoluções?) · ${outras.length}</summary><p class="meta">Quem não é fornecedor da planilha nem foi marcado. Fica fora da comparação. Se for fornecedor de verdade, promova.</p>${outras.map((o) => `<div class="forn sem"><div class="forn-cab"><b class="fn">${selo(o.fornecedor)}${esc(o.fornecedor)}</b><span class="preco">${brl(o.ultimo.preco)} / ${esc(o.unidade)}</span></div><small>${fdata(o.ultimo.data)}${o.ultimo.nf ? ' · NF ' + esc(o.ultimo.nf) : ''}</small>${o.forn ? `<div class="linha"><span></span><button type="button" class="btn peq" data-prom="${esc(o.forn.id)}">É fornecedor: promover</button></div>` : ''}</div>`).join('')}</details>` : '');
     alvo.querySelectorAll('button[data-cad]').forEach((b) => { b.onclick = () => telaForn(b.dataset.cad); }); // opens Fornecedores filtered on this supplier, WhatsApp field focused
     alvo.querySelectorAll('button[data-prom]').forEach((b) => { b.onclick = () => promover(b.dataset.prom, () => telaPrecos(cod, nome, false)); });
     if (PEND) { const p = PEND; PEND = null; alvo.querySelector('h2').insertAdjacentHTML('afterend', `<p class="desf" role="status">${esc(p.t)} <button type="button" class="btn peq">Desfazer</button></p>`); alvo.querySelector('.desf button').onclick = async () => { try { await p.fn(); toast('Desfeito.'); telaPrecos(cod, nome, false); } catch (e) { toast(e.message); } }; }
@@ -203,9 +207,10 @@ async function telaSubiu(animar = true) {
   } catch (e) { $('#resumo').innerHTML = vazioBox('erro', 'Não deu para carregar agora. Confira a internet e tente de novo.'); $('#lista').innerHTML = ''; toast(e.message); }
 }
 async function iniciar() {
-  if (DEMO) return telaBusca();
+  if (DEMO) { forns().catch(() => {}); return telaBusca(); }
   if (!sess) return telaLogin();
   try { if (!(await temAcesso())) { guardar(null); return telaLogin('Este login não tem acesso a Compras.'); } } catch (e) { return telaLogin(e.message); }
+  forns().catch(() => {}); // preload while the user types the search
   telaBusca(); // landing = Produtos; telaSubiu kept but no tab (user decision 17/12: report, not a task)
 }
 $('#nav').onclick = (ev) => { const b = ev.target.closest('button[data-aba]'); if (b) (b.dataset.aba === 'forn' ? telaForn : b.dataset.aba === 'subiu' ? telaSubiu : telaBusca)(); };
