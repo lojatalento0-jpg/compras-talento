@@ -7,7 +7,7 @@ export function resumo(linhas) {
     por.get(k).compras.push({ data: l.data, nf: l.nf, preco: Number(l.preco) });
   }
   return [...por.values()].map((f) => {
-    f.compras.sort((a, b) => String(a.data).localeCompare(String(b.data)) || a.nf.localeCompare(b.nf));
+    f.compras.sort((a, b) => String(a.data).localeCompare(String(b.data)) || String(a.nf ?? '').localeCompare(String(b.nf ?? '')));
     const u = f.compras.at(-1), p = f.compras.at(-2);
     return { ...f, ultimo: u, variacao: p ? (u.preco - p.preco) / p.preco : null };
   }).sort((a, b) => a.ultimo.preco - b.ultimo.preco);

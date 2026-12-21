@@ -1,28 +1,54 @@
-import { linkZap, subiram, comparar } from './precos.js?v=8';
+import { linkZap, subiram, comparar } from './precos.js?v=9';
 const CFG = window.TALENTO_CFG, DEMO = !!CFG.demo, $ = (s) => document.querySelector(s), SK = 'compras-sessao'; // own session key: separate from the Conferência app
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
 const fdata = (s) => (s ? s.split('-').reverse().join('/') : '');
 const D = DEMO ? await import('./demo.js?v=13') : null; // demo: sample data in memory, nothing leaves the browser
 let sess = null; try { sess = JSON.parse(localStorage.getItem(SK) || 'null'); } catch (_) {}
-const guardar = (s) => { sess = s; s ? localStorage.setItem(SK, JSON.stringify(s)) : localStorage.removeItem(SK); };
-function toast(t) { const e = $('#toast'); e.textContent = t; e.hidden = false; setTimeout(() => { e.hidden = true; }, 3500); }
-
-async function auth(grant, body) {
-  const r = await fetch(CFG.supabaseUrl + '/auth/v1/token?grant_type=' + grant, { method: 'POST', headers: { apikey: CFG.anonKey, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  if (!r.ok) throw new Error(grant === 'password' ? 'Login não aceito.' : 'Sessão expirada. Entre de novo.');
-  guardar(await r.json());
+let sessionGeneration = 0, refreshFlight = null;
+function assertSession(g) { if (g !== sessionGeneration) throw Object.assign(new Error('Sessão encerrada.'), { stale: true }); }
+function clearSessionData() { sessionGeneration++; refreshFlight = null; HIST.clear(); REL.clear(); REL_WRITES.clear(); FORN = null; PEND = null; LINHAS = null; resetUiState(); }
+const guardar = (s) => { if (!s || !sess || sess.user?.id !== s.user?.id) clearSessionData(); sess = s; s ? localStorage.setItem(SK, JSON.stringify(s)) : localStorage.removeItem(SK); };
+function toast(t) { const e = $('#toast'); clearTimeout(toastTimer); e.textContent = t; e.hidden = false; toastTimer = setTimeout(() => { e.hidden = true; }, 3500); }
+async function readRequest(url, opt = {}, consume = (response) => response) {
+  const controller = new AbortController(), abort = () => controller.abort(), timer = setTimeout(abort, 20000);
+  opt.signal?.addEventListener('abort', abort, { once: true }); if (opt.signal?.aborted) abort();
+  try { return await consume(await fetch(url, { ...opt, signal: controller.signal })); }
+  catch (e) { if (e.name === 'AbortError' && !opt.signal?.aborted) throw new Error('A consulta demorou demais. Confira a internet e tente de novo.'); throw e; }
+  finally { clearTimeout(timer); opt.signal?.removeEventListener('abort', abort); }
 }
-async function rest(path, opt = {}, retry = true) {
-  const headers = { apikey: CFG.anonKey, Authorization: 'Bearer ' + (sess ? sess.access_token : CFG.anonKey), 'Content-Type': 'application/json', ...(opt.headers || {}) };
-  const r = await fetch(CFG.supabaseUrl + path, { ...opt, headers });
-  if (r.status === 401 && sess && retry) { try { await auth('refresh_token', { refresh_token: sess.refresh_token }); } catch (e) { guardar(null); throw e; } return rest(path, opt, false); }
+async function auth(grant, body, generation = sessionGeneration) {
+  const { response: r, next } = await readRequest(CFG.supabaseUrl + '/auth/v1/token?grant_type=' + grant, { method: 'POST', headers: { apikey: CFG.anonKey, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, async (response) => ({ response, next: response.ok ? await response.json() : null }));
+  assertSession(generation);
+  if (!r.ok) throw Object.assign(new Error(grant === 'password' ? 'Login não aceito.' : r.status >= 500 ? 'Não foi possível renovar a sessão agora. Tente de novo.' : 'Sessão expirada. Entre de novo.'), { invalidSession: grant === 'refresh_token' && [400,401,403].includes(r.status) });
+  assertSession(generation); guardar(next);
+}
+function refreshSession(generation, token) {
+  assertSession(generation);
+  if (!refreshFlight) {
+    const flight = auth('refresh_token', { refresh_token: token }, generation).catch((e) => { assertSession(generation); if (e.invalidSession) { guardar(null); telaLogin(e.message); } throw e; }).finally(() => { if (refreshFlight === flight) refreshFlight = null; }); refreshFlight = flight;
+  }
+  return refreshFlight;
+}
+async function rest(path, opt = {}, retry = true, generation = sessionGeneration) {
+  assertSession(generation); const token = sess?.access_token;
+  const headers = { apikey: CFG.anonKey, Authorization: 'Bearer ' + (token || CFG.anonKey), 'Content-Type': 'application/json', ...(opt.headers || {}) };
+  const read = !opt.method || opt.method === 'GET' || path.includes('/rpc/buscar_produto_rapido');
+  const url = CFG.supabaseUrl + path, options = { ...opt, headers };
+  const result = read ? await readRequest(url, options, async (response) => ({ response, text: response.ok ? await response.text() : null })) : { response: await fetch(url, options) };
+  const r = result.response; assertSession(generation);
+  if (r.status === 401 && sess && retry) { if (sess.access_token === token) await refreshSession(generation, sess.refresh_token); assertSession(generation); return rest(path, opt, false, generation); }
   if (!r.ok) throw new Error('Servidor respondeu ' + r.status);
-  const t = await r.text(); return t ? JSON.parse(t) : null;
+  const t = read ? result.text : await r.text(); assertSession(generation); return t ? JSON.parse(t) : null;
 }
-const buscar = (q) => DEMO ? D.buscar(q) : rest('/rest/v1/rpc/buscar_produto_rapido', { method: 'POST', body: JSON.stringify({ q, limite: 20 }) });
-const memo = (m, k, f) => m.get(k) || m.set(k, f().catch((e) => { m.delete(k); throw e; })).get(k); // shortcut: cache lives until the page reloads (Ctrl+F5 shows new purchases)
-const HIST = new Map(), REL = new Map();
+const buscar = (q, signal) => DEMO ? D.buscar(q) : rest('/rest/v1/rpc/buscar_produto_rapido', { method: 'POST', signal, body: JSON.stringify({ q, limite: 20 }) });
+const memo = (m, k, f) => {
+  if (m.has(k)) return m.get(k);
+  const generation = sessionGeneration;
+  const pending = Promise.resolve().then(() => { assertSession(generation); return f(); }).then((value) => { assertSession(generation); return value; }).catch((e) => { if (m.get(k) === pending) m.delete(k); throw e; });
+  m.set(k, pending); return pending;
+};
+const HIST = new Map(), REL = new Map(), REL_WRITES = new Map();
 const historico = (cod) => memo(HIST, cod, async () => DEMO ? D.historico(cod) : rest('/rest/v1/precos_historico?codigo_interno=eq.' + encodeURIComponent(cod) + '&select=*'));
 async function todas() { // whole history, paged: the server caps one answer at 1000 rows
   if (DEMO) return D.todas();
@@ -42,11 +68,24 @@ const selo = (nome) => { let h = 0; for (const ch of String(nome)) h = (h * 31 +
 const norm = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 let FORN = null; // supplier list, loaded once; edits update these objects in place
 const FSEL = 'id,nome,whatsapp,prazo_dias,codigo_highsoft';
-async function ligadosIds() { const s = new Set(); try { (await rest('/rest/v1/compras_fornecedores_ligados?select=fornecedor_id')).forEach((x) => s.add(String(x.fornecedor_id))); return s; } catch (_) {} // one request; old paged read below is the fallback
-  try { for (let o = 0; ; o += 1000) { const p = await rest('/rest/v1/compras_produto_fornecedor?select=fornecedor_id&order=codigo_interno,fornecedor_id&limit=1000&offset=' + o); p.forEach((x) => s.add(String(x.fornecedor_id))); if (p.length < 1000) break; } } catch (_) {} return s; }
-const forns = () => FORN || (FORN = (DEMO ? D.listarFornecedores() : (async () => {
-  const q = (c) => rest('/rest/v1/compras_fornecedores?select=' + FSEL + c + '&ativo=eq.true&order=nome&limit=1000'); // e_fornecedor column may not exist yet
-  const [fs, lig] = await Promise.all([q(',e_fornecedor').catch(() => q('')), ligadosIds()]); fs.forEach((f) => { f.ligado = lig.has(String(f.id)); }); return fs; })()).catch((e) => { FORN = null; throw e; })); // promise shared: preload and first product never load twice
+async function ligadosIds() {
+  try { return new Set((await rest('/rest/v1/compras_fornecedores_ligados?select=fornecedor_id')).map((x) => String(x.fornecedor_id))); }
+  catch (e) { if (e.stale || !/Servidor respondeu (400|404)/.test(e.message)) throw e; }
+  const ids = new Set();
+  for (let o = 0; ; o += 1000) { const rows = await rest('/rest/v1/compras_produto_fornecedor?select=fornecedor_id&order=codigo_interno,fornecedor_id&limit=1000&offset=' + o); rows.forEach((x) => ids.add(String(x.fornecedor_id))); if (rows.length < 1000) return ids; }
+}
+const forns = () => {
+  if (FORN) return FORN;
+  const generation = sessionGeneration;
+  const pending = Promise.resolve().then(async () => {
+    assertSession(generation);
+    if (DEMO) return D.listarFornecedores();
+    const q = (c) => rest('/rest/v1/compras_fornecedores?select=' + FSEL + c + '&ativo=eq.true&order=nome&limit=1000');
+    const [fs, lig] = await Promise.all([q(',e_fornecedor').catch((e) => { if (e.stale || !/Servidor respondeu 400/.test(e.message)) throw e; return q(''); }), ligadosIds()]);
+    fs.forEach((f) => { f.ligado = lig.has(String(f.id)); }); return fs;
+  }).then((fs) => { assertSession(generation); return fs; }).catch((e) => { if (FORN === pending) FORN = null; throw e; });
+  FORN = pending; return pending;
+};
 // real supplier = linked to a product in the sheet load OR marked by hand; everything else (customers' returns, one-offs) is "outras entradas". Unknown supplier (XML note) counts as real.
 const ehForn = (f) => !f || f.e_fornecedor === true || f.ligado === true;
 async function salvarForn(id, campos) { // RLS no-op answers 200 with [] -> treat as "no permission"
@@ -55,48 +94,89 @@ async function salvarForn(id, campos) { // RLS no-op answers 200 with [] -> trea
   if (!r || !r.length) throw new Error('Sem permissão para salvar.');
 }
 async function promover(id, depois) { // one click: mark as real supplier; "Desfazer" puts the previous mark back
-  const fs = await forns(), f = fs.find((x) => String(x.id) === String(id)); if (!f || !confirm(`Marcar "${f.nome}" como fornecedor? Ele passa a entrar na comparação.`)) return;
-  const antes = f.e_fornecedor ?? null;
-  try { await salvarForn(f.id, { e_fornecedor: true }); f.e_fornecedor = true; PEND = { t: `${f.nome} agora é fornecedor.`, fn: async () => { await salvarForn(f.id, { e_fornecedor: antes }); f.e_fornecedor = antes; } }; depois(); }
-  catch (e) { toast(/400/.test(e.message) ? 'Falta aplicar a migração e_fornecedor no banco.' : e.message); } }
-async function salvarEmb(cod, fid, v) { // upsert one product<->supplier row; v = units per box or null
-  REL.delete(cod); // next open reads the saved box size
-  if (DEMO) return D.salvarEmbalagem(cod, fid, v);
-  const r = await rest('/rest/v1/compras_produto_fornecedor?on_conflict=codigo_interno,fornecedor_id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=representation' }, body: JSON.stringify([{ codigo_interno: cod, fornecedor_id: fid, qtd_embalagem: v }]) });
-  if (!r || !r.length) throw new Error('Sem permissão para salvar.');
+  const token = { nav: navigationGeneration, session: sessionGeneration };
+  try { const fs = await forns(); if (!currentNavigation(token)) return; const f = fs.find((x) => String(x.id) === String(id)); if (!f || !confirm(`Marcar "${f.nome}" como fornecedor? Ele passa a entrar na comparação.`)) return;
+    const antes = f.e_fornecedor ?? null;
+    await salvarForn(f.id, { e_fornecedor: true }); assertSession(token.session); f.e_fornecedor = true; if (!currentNavigation(token)) return;
+    PEND = { t: `${f.nome} agora é fornecedor.`, fn: async () => { await salvarForn(f.id, { e_fornecedor: antes }); assertSession(token.session); f.e_fornecedor = antes; } }; depois();
+  } catch (e) { if (currentNavigation(token) && !e.stale) toast(/400/.test(e.message) ? 'Falta aplicar a migração e_fornecedor no banco.' : e.message); }
+}
+function salvarEmb(cod, fid, v) {
+  const generation = sessionGeneration, previous = REL_WRITES.get(cod);
+  const write = (async () => {
+    if (previous) await previous.catch(() => {}); assertSession(generation);
+    const r = DEMO ? await D.salvarEmbalagem(cod, fid, v) : await rest('/rest/v1/compras_produto_fornecedor?on_conflict=codigo_interno,fornecedor_id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=representation' }, body: JSON.stringify([{ codigo_interno: cod, fornecedor_id: fid, qtd_embalagem: v }]) });
+    assertSession(generation); if (!DEMO && (!r || !r.length)) throw new Error('Sem permissão para salvar.'); REL.delete(cod);
+  })().finally(() => { if (REL_WRITES.get(cod) === write) REL_WRITES.delete(cod); });
+  REL_WRITES.set(cod, write); return write;
 }
 let PEND = null; // undo hint shown once after saving units per box
 let LINHAS = null; // cached for the session; the list is recomputed on the % filter
 const achaForn = (fs) => (chave, nome, id) => id != null ? fs.find((y) => String(y.id) === String(id)) : fs.find((y) => y.codigo_highsoft && 'hs:' + y.codigo_highsoft === chave) || fs.find((y) => norm(y.nome) === norm(nome));
 const zapDe = (fs, chave, nome, texto) => { const x = achaForn(fs)(chave, nome); return x && linkZap(x.whatsapp, texto); };
-const relacoes = (cod) => memo(REL, cod, async () => DEMO ? D.relacoes(cod) : rest('/rest/v1/compras_produto_fornecedor?codigo_interno=eq.' + encodeURIComponent(cod) + '&ativo=eq.true&select=*').catch(() => [])); // list may be empty or not loaded yet
+const relacoes = async (cod) => {
+  const generation = sessionGeneration, write = REL_WRITES.get(cod);
+  if (write) { await write; assertSession(generation); return relacoes(cod); }
+  const pending = memo(REL, cod, async () => DEMO ? D.relacoes(cod) : rest('/rest/v1/compras_produto_fornecedor?codigo_interno=eq.' + encodeURIComponent(cod) + '&ativo=eq.true&select=*'));
+  const rows = await pending; assertSession(generation);
+  if (REL_WRITES.has(cod) || REL.get(cod) !== pending) return relacoes(cod); return rows;
+};
 const abas = (a) => { $('#nav').hidden = false; document.querySelectorAll('#nav button').forEach((b) => b.setAttribute('aria-current', b.dataset.aba === a ? 'page' : 'false')); };
 const temAcesso = async () => (await rest('/rest/v1/compras_usuarios?select=user_id')).length > 0; // RLS: only own row is visible
 
-function telaLogin(msg) {
-  $('#sair').hidden = true; $('#nav').hidden = true;
-  $('#main').innerHTML = `<form id="f">${msg ? `<p class="erro">${esc(msg)}</p>` : ''}<label>E-mail<input type="email" name="email" autocomplete="username" required></label>
-    <label>Senha<input type="password" name="senha" autocomplete="current-password" required></label><button class="btn primario" style="width:100%" type="submit">Entrar</button></form>`;
+let navigationGeneration = 0, toastTimer = 0, searchTimer = 0, searchController = null;
+let searchSnapshot = { query: '', html: '', scroll: 0, page: 0 };
+const supplierDrafts = new Map(), quotationDrafts = new Map();
+function resetUiState() {
+  navigationGeneration++; clearTimeout(searchTimer); searchController?.abort(); clearTimeout(toastTimer);
+  supplierDrafts.clear(); quotationDrafts.clear(); searchSnapshot = { query: '', html: '', scroll: 0, page: 0 };
+  $('#toast').hidden = true;
+}
+const navigationToken = () => ({ nav: ++navigationGeneration, session: sessionGeneration });
+const currentNavigation = (t) => t.nav === navigationGeneration && t.session === sessionGeneration;
+function persistentError(el, error, retry) {
+  el.setAttribute('aria-busy', 'false');
+  el.innerHTML = `<div class="estado-erro" role="alert"><p>${esc(error.message || 'Não deu para carregar agora.')}</p><button class="btn" type="button">Tentar novamente</button></div>`;
+  el.querySelector('button').onclick = retry;
+}
+function rememberSearch() {
+  if (!$('#q')) return;
+  searchSnapshot = { query: $('#q').value, html: $('#res').innerHTML, scroll: $('#res').scrollTop, page: scrollY };
+}
+function telaLogin(msg, email = '') {
+  const token = navigationToken(); clearTimeout(searchTimer); searchController?.abort();
+  $('#sair').hidden = true; $('#nav').hidden = true; $('#main').classList.remove('duas', 'produto-ativo'); $('#main').onclick = null;
+  $('#main').innerHTML = `<form id="f">${msg ? `<p class="erro form-status" role="alert" tabindex="-1">${esc(msg)}</p>` : ''}<label>E-mail<input type="email" name="email" autocomplete="username" value="${esc(email)}" required></label><label>Senha<input type="password" name="senha" autocomplete="current-password" required></label><button class="btn primario" style="width:100%" type="submit">Entrar</button></form>`;
+  (msg ? $('#f .form-status') : $('#f input')).focus();
   $('#f').onsubmit = async (ev) => {
-    ev.preventDefault(); const b = ev.target.querySelector('button'); b.disabled = true; b.textContent = 'Entrando…';
-    try { await auth('password', { email: ev.target.email.value.trim(), password: ev.target.senha.value }); await iniciar(); } catch (e) { telaLogin(e.message); }
+    ev.preventDefault(); const fm = ev.target, b = fm.querySelector('button'), address = fm.email.value.trim(); b.disabled = true; b.textContent = 'Entrando…'; fm.setAttribute('aria-busy', 'true');
+    try { await auth('password', { email: address, password: fm.senha.value }); if (!fm.isConnected) return; await iniciar(address); }
+    catch (e) { if (!e.stale && token.nav === navigationGeneration) telaLogin(e.message, address); }
+    finally { b.disabled = false; fm.setAttribute('aria-busy', 'false'); }
   };
 }
 function telaBusca() {
-  $('#sair').hidden = DEMO; abas('precos');
+  navigationToken(); clearTimeout(searchTimer); searchController?.abort();
+  $('#sair').hidden = DEMO; abas('precos'); $('#main').onclick = null;
+  $('#main').classList.add('duas'); $('#main').classList.remove('anim', 'produto-ativo');
+  if ($('#q') && $('#dir')) { $('#q').focus({ preventScroll: true }); window.scrollTo(0, searchSnapshot.page); return; }
   $('#main').innerHTML = `<div class="lado"><label>Produto<input type="search" id="q" placeholder="fita crepe branca · código · EAN" autocomplete="off" enterkeyhint="search"></label><div id="res" aria-live="polite"></div></div><section id="dir" aria-live="polite"></section>`;
-  $('#main').classList.add('duas'); $('#main').classList.remove('anim');
-  let t = 0, seq = 0; const q = $('#q'); q.focus();
-  q.onkeydown = (ev) => { if (ev.key === 'Enter') { const b = $('#res button[data-cod]'); if (b) b.click(); } };
-  q.oninput = () => { clearTimeout(t); t = setTimeout(async () => {
-    const my = ++seq, v = q.value.trim(); if (!v) { $('#res').innerHTML = ''; return; }
-    $('#res').innerHTML = sk(2);
-    try { const r = await buscar(v); if (my !== seq) return;
-      $('#res').innerHTML = !r.length ? vazioBox('vazio', 'Nada encontrado. Tente outras palavras ou o código.') : r.map((p) => `<div class="prod"><div class="prod-txt"><b>${esc(p.descricao)}</b><small>${esc(p.codigo_interno)}${p.marca ? ' · ' + esc(p.marca) : ''}</small></div><button type="button" class="btn primario" data-cod="${esc(p.codigo_interno)}" data-nome="${esc(p.descricao)}">Ver preços</button></div>`).join('');
-    } catch (e) { toast(e.message); }
-  }, 250); };
-  $('#res').onclick = (ev) => { const b = ev.target.closest('button[data-cod]'); if (b) telaPrecos(b.dataset.cod, b.dataset.nome); };
+  let seq = 0; const q = $('#q'), results = $('#res'), owner = sessionGeneration;
+  q.value = searchSnapshot.query; results.innerHTML = searchSnapshot.html; results.scrollTop = searchSnapshot.scroll; q.focus();
+  const run = async (my, value) => {
+    const controller = new AbortController(); searchController = controller;
+    results.setAttribute('aria-busy', 'true'); results.innerHTML = sk(2);
+    const valid = () => my === seq && owner === sessionGeneration && q.isConnected && !controller.signal.aborted;
+    try { const r = await buscar(value, controller.signal); if (!valid()) return;
+      results.innerHTML = !r.length ? vazioBox('vazio', 'Nada encontrado. Tente outras palavras ou o código.') : r.map((p) => `<div class="prod"><div class="prod-txt"><b>${esc(p.descricao)}</b><small>${esc(p.codigo_interno)}${p.marca ? ' · ' + esc(p.marca) : ''}</small></div><button type="button" class="btn primario" data-cod="${esc(p.codigo_interno)}" data-nome="${esc(p.descricao)}">Ver preços</button></div>`).join(''); rememberSearch();
+    } catch (e) { if (valid() && !e.stale) persistentError(results, e, () => run(++seq, q.value.trim())); }
+    finally { if (valid()) results.setAttribute('aria-busy', 'false'); }
+  };
+  q.onkeydown = (ev) => { if (ev.key === 'Enter') { const b = results.querySelector('button[data-cod]'); if (b) b.click(); } };
+  q.oninput = () => { const my = ++seq, v = q.value.trim(); clearTimeout(searchTimer); searchController?.abort(); results.setAttribute('aria-busy', 'false'); results.innerHTML = ''; rememberSearch(); if (v) searchTimer = setTimeout(() => run(my, v), 250); };
+  results.onclick = (ev) => { const b = ev.target.closest('button[data-cod]'); if (b) { rememberSearch(); telaPrecos(b.dataset.cod, b.dataset.nome); } };
 }
+
 function grafico(compras) { // price line over time; one point = nothing to draw
   if (compras.length < 2) return '';
   const ps = compras.map((c) => c.preco), mi = Math.min(...ps), ma = Math.max(...ps), W = 300, H = 40;
@@ -108,24 +188,34 @@ document.addEventListener('toggle', (e) => { if (e.target.matches && e.target.ma
 { const t = document.createElement('button'); t.id = 'topo'; t.type = 'button'; t.hidden = true; t.className = 'btn'; t.setAttribute('aria-label', 'Voltar ao topo'); t.textContent = '↑ Topo'; document.querySelector('.top').insertBefore(t, document.querySelector('#nav')); // in the sticky header: never covers list buttons
   t.onclick = () => window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   addEventListener('scroll', () => { t.hidden = scrollY < 700; }, { passive: true }); }
-function cotar(box, lista, msg, bt) { // one WhatsApp chat at a time; the person sends each message. Nothing is sent from here.
-  if (!box.hidden) { box.hidden = true; return; }
-  const feitos = new Set(); box.hidden = false; rolar(box, 'nearest');
-  box.innerHTML = `<label>Mensagem (um fornecedor por vez, sem preços de outros)<textarea id="cmsg" rows="3">${esc(msg)}</textarea></label><p class="cont" id="ccont" aria-live="polite"></p>` + lista.map((f, i) => `<div class="cot-l" data-i="${i}"><b class="fn">${selo(f.fornecedor)}${esc(f.fornecedor)}</b><span><a class="btn peq zap" target="_blank" rel="noopener" href="#">Abrir WhatsApp</a> <button type="button" class="btn peq ja" hidden>Já enviei</button></span></div>`).join('');
-  const conta = () => { box.querySelector('#ccont').textContent = `${feitos.size} de ${lista.length} enviados`; bt.textContent = `Pedir cotação a todos (${feitos.size}/${lista.length} enviados)`; }; conta();
-  box.querySelectorAll('.cot-l').forEach((l) => { const f = lista[l.dataset.i], a = l.querySelector('a'), ja = l.querySelector('.ja');
-    a.onclick = () => { a.href = linkZap(f.forn.whatsapp, box.querySelector('#cmsg').value); ja.hidden = false; };
-    ja.onclick = () => { feitos.has(l.dataset.i) ? feitos.delete(l.dataset.i) : feitos.add(l.dataset.i); l.classList.toggle('feito'); ja.textContent = feitos.has(l.dataset.i) ? '✔ Enviado (desfazer)' : 'Já enviei'; conta(); }; });
+function cotar(box, lista, msg, bt, cod) {
+  let state = quotationDrafts.get(String(cod));
+  if (!state) { state = { message: msg, sent: new Set(), opened: new Set(), expanded: false }; quotationDrafts.set(String(cod),state); }
+  if (!box.hidden) { box.hidden = true; state.expanded = false; return; }
+  state.expanded = true; box.hidden = false; rolar(box,'nearest');
+  box.innerHTML = `<label>Mensagem (um fornecedor por vez, sem preços de outros)<textarea id="cmsg" rows="3">${esc(state.message)}</textarea></label><p class="cont" id="ccont" aria-live="polite"></p>` + lista.map((f,i) => `<div class="cot-l" data-i="${i}"><b class="fn">${selo(f.fornecedor)}${esc(f.fornecedor)}</b><span><a class="btn peq zap" target="_blank" rel="noopener" href="#">Abrir WhatsApp</a> <button type="button" class="btn peq ja">Já enviei</button></span></div>`).join('');
+  box.querySelector('#cmsg').oninput = (ev) => { state.message = ev.target.value; };
+  const count = () => { const n = lista.filter((f) => state.sent.has(String(f.forn.id))).length; box.querySelector('#ccont').textContent = `${n} de ${lista.length} enviados`; bt.textContent = `Pedir cotação a todos (${n}/${lista.length} enviados)`; }; count();
+  box.querySelectorAll('.cot-l').forEach((line) => {
+    const f = lista[line.dataset.i], key = String(f.forn.id), a = line.querySelector('a'), done = line.querySelector('.ja');
+    const render = () => { line.classList.toggle('feito',state.sent.has(key)); done.hidden = !state.opened.has(key) && !state.sent.has(key); done.textContent = state.sent.has(key) ? '✔ Enviado (desfazer)' : 'Já enviei'; }; render();
+    a.onclick = () => { a.href = linkZap(f.forn.whatsapp,state.message); state.opened.add(key); render(); };
+    done.onclick = () => { state.sent.has(key) ? state.sent.delete(key) : state.sent.add(key); render(); count(); };
+  });
 }
+
 async function telaPrecos(cod, nome, topo = true) {
-  const lado = matchMedia('(min-width: 900px)').matches, alvo = lado ? $('#dir') : $('#main'); // desktop: search stays on the left
-  alvo.innerHTML = `${lado ? '' : '<button type="button" class="btn" id="voltar">← Outro produto</button>'}<h2>${esc(nome)}</h2><div class="meta">${sk(3, 'alto')}</div>`; $('#main').classList.add('anim');
-  if (!lado) { $('#main').classList.remove('duas'); $('#voltar').onclick = telaBusca; }
-  { const h = alvo.querySelector('h2'); h.tabIndex = -1; h.focus({ preventScroll: true }); if (topo) rolar(h); } // tapped "Ver preços" far down the list: bring the product panel into view
+  if (!$('#dir')) telaBusca();
+  rememberSearch(); const token = navigationToken(), alvo = $('#dir');
+  $('#main').classList.add('duas', 'produto-ativo', 'anim');
+  alvo.setAttribute('aria-busy', 'true');
+  alvo.innerHTML = '<button type="button" class="btn" id="voltar">← Outro produto</button><h2>' + esc(nome) + '</h2><div class="meta">' + sk(3, 'alto') + '</div>';
+  $('#voltar').onclick = telaBusca;
+  { const h = alvo.querySelector('h2'); h.tabIndex = -1; h.focus({ preventScroll: true }); if (topo) rolar(h); }
   document.querySelectorAll('.prod.sel').forEach((e) => e.classList.remove('sel')); const b = document.querySelector(`button[data-cod="${CSS.escape(cod)}"]`); if (b) b.closest('.prod').classList.add('sel');
   try {
-    const [fs, hist, rels] = await Promise.all([forns().catch(() => []), historico(cod), relacoes(cod)]), ach = achaForn(fs), r = comparar(hist.filter((h) => ehForn(ach(h.cnpj_fornecedor, h.fornecedor))), rels, ach), outras = comparar(hist.filter((h) => !ehForn(ach(h.cnpj_fornecedor, h.fornecedor))), [], ach), msg = `Olá, tudo bem? Preciso de uma cotação de ${nome}. Qual o valor que está hoje?`;
-    const zap = (f) => { const l = f.forn && linkZap(f.forn.whatsapp, msg); return l ? `<a class="btn peq zap" href="${esc(l)}" target="_blank" rel="noopener">WhatsApp</a>` : (f.forn ? `<button type="button" class="btn peq" data-cad="${esc(f.forn.nome)}">Sem WhatsApp: cadastrar</button>` : '<small class="meta">sem cadastro de fornecedor</small>'); };
+    const [fs, hist, rels] = await Promise.all([forns(), historico(cod), relacoes(cod)]); if (!currentNavigation(token)) return; const ach = achaForn(fs), r = comparar(hist.filter((h) => ehForn(ach(h.cnpj_fornecedor, h.fornecedor))), rels, ach), outras = comparar(hist.filter((h) => !ehForn(ach(h.cnpj_fornecedor, h.fornecedor))), [], ach), msg = `Olá, tudo bem? Preciso de uma cotação de ${nome}. Qual o valor que está hoje?`;
+    const zap = (f) => { const l = f.forn && linkZap(f.forn.whatsapp, msg); return l ? `<a class="btn peq zap" href="${esc(l)}" target="_blank" rel="noopener">WhatsApp</a>` : (f.forn ? `<button type="button" class="btn peq" data-cad="${esc(f.forn.id)}">Sem WhatsApp: cadastrar</button>` : '<small class="meta">sem cadastro de fornecedor</small>'); };
     const caixa = (f) => f.forn ? `<details class="cx"><summary>Unidades por caixa${f.emb > 1 ? ' (hoje ' + f.emb + ')' : ''}</summary><form class="cxf" data-f="${esc(f.forn.id)}" data-e="${f.emb}"><label>Quantas unidades vêm na caixa?<input name="emb" type="number" min="1" max="10000" step="1" inputmode="numeric" value="${f.emb > 1 ? f.emb : ''}" placeholder="vazio = vem solto"></label><button class="btn peq" type="submit">Salvar</button></form></details>` : '';
     const pz = (f) => f.prazo != null ? `entrega em ${f.prazo} dias` : 'prazo não informado';
     const pedir = r.filter((f) => f.forn && linkZap(f.forn.whatsapp, ''));
@@ -135,35 +225,62 @@ async function telaPrecos(cod, nome, topo = true) {
       const cx = f.emb > 1 ? ` · ${brl(f.ultimo.preco)} a caixa de ${f.emb}` : '';
       const eh = k === 0 && !f.suspeito; return `<div class="forn ${eh ? 'menor' : ''} ${f.suspeito ? 'susp' : ''}" style="--i:${k}"><div class="forn-cab"><b class="fn">${selo(f.fornecedor)}${esc(f.fornecedor)}</b><span class="preco">${brl(f.porUn)} / ${esc(f.unidade)}</span></div>
         <small>${f.suspeito ? '<span class="chip-conf">confira a unidade · pode ser caixa</span> ' : ''}${eh ? '✔ menor preço por unidade · ' : ''}${fdata(f.ultimo.data)}${f.ultimo.nf ? ' · NF ' + esc(f.ultimo.nf) : ''}${cx} · ${pz(f)}</small><div class="linha">${seta}${zap(f)}</div>${grafico(f.compras)}${caixa(f)}</div>`; }).join('') + '<p class="meta">Preço da última nota de cada fornecedor. Compare só a mesma unidade.</p>' + (outras.length ? `<details class="outras"><summary>Outras entradas (clientes/devoluções?) · ${outras.length}</summary><p class="meta">Quem não é fornecedor da planilha nem foi marcado. Fica fora da comparação. Se for fornecedor de verdade, promova.</p>${outras.map((o) => `<div class="forn sem"><div class="forn-cab"><b class="fn">${selo(o.fornecedor)}${esc(o.fornecedor)}</b><span class="preco">${brl(o.ultimo.preco)} / ${esc(o.unidade)}</span></div><small>${fdata(o.ultimo.data)}${o.ultimo.nf ? ' · NF ' + esc(o.ultimo.nf) : ''}</small>${o.forn ? `<div class="linha"><span></span><button type="button" class="btn peq" data-prom="${esc(o.forn.id)}">É fornecedor: promover</button></div>` : ''}</div>`).join('')}</details>` : '');
-    alvo.querySelectorAll('button[data-cad]').forEach((b) => { b.onclick = () => telaForn(b.dataset.cad); }); // opens Fornecedores filtered on this supplier, WhatsApp field focused
-    alvo.querySelectorAll('button[data-prom]').forEach((b) => { b.onclick = () => promover(b.dataset.prom, () => telaPrecos(cod, nome, false)); });
-    if (PEND) { const p = PEND; PEND = null; alvo.querySelector('h2').insertAdjacentHTML('afterend', `<p class="desf" role="status">${esc(p.t)} <button type="button" class="btn peq">Desfazer</button></p>`); alvo.querySelector('.desf button').onclick = async () => { try { await p.fn(); toast('Desfeito.'); telaPrecos(cod, nome, false); } catch (e) { toast(e.message); } }; }
+    alvo.querySelectorAll('button[data-cad]').forEach((b) => { b.onclick = () => telaForn({ id: b.dataset.cad, origem: { cod, nome } }); }); // opens Fornecedores filtered on this supplier, WhatsApp field focused
+    alvo.querySelectorAll('button[data-prom]').forEach((b) => { b.onclick = () => promover(b.dataset.prom, () => { if (currentNavigation(token)) telaPrecos(cod, nome, false); }); });
+    if (PEND) { const p = PEND; PEND = null; alvo.querySelector('h2').insertAdjacentHTML('afterend', `<p class="desf" role="status">${esc(p.t)} <button type="button" class="btn peq">Desfazer</button></p>`); alvo.querySelector('.desf button').onclick = async () => { try { await p.fn(); if (!currentNavigation(token)) return; toast('Desfeito.'); telaPrecos(cod, nome, false); } catch (e) { if (!currentNavigation(token) || e.stale) return; toast(e.message); } }; }
     alvo.querySelectorAll('.cxf').forEach((fm) => { fm.onsubmit = async (ev) => { ev.preventDefault(); const fid = fm.dataset.f, antes = Number(fm.dataset.e) > 1 ? Number(fm.dataset.e) : null, nv = fm.emb.value === '' ? null : Number(fm.emb.value), nm = (r.find((x) => x.forn && String(x.forn.id) === fid) || {}).fornecedor;
       if (nv !== null && (!Number.isInteger(nv) || nv < 1)) return toast('Use um número inteiro, 1 ou mais.');
       if (!confirm(nv ? `Gravar "${nv} unidades por caixa" para ${nm} neste produto? A comparação de preço vai usar o preço por unidade.` : `Tirar a caixa de ${nm} neste produto? O preço volta a valer por unidade comprada.`)) return;
-      const b = fm.querySelector('button'); b.disabled = true; try { await salvarEmb(cod, fid, nv); PEND = { t: `Salvo: ${nv ? nv + ' unidades por caixa' : 'sem caixa'} (${nm}).`, fn: () => salvarEmb(cod, fid, antes) }; telaPrecos(cod, nome, false); } catch (e) { toast(e.message); b.disabled = false; } }; });
-    const bt = alvo.querySelector('#todos'); if (bt) bt.onclick = () => cotar(alvo.querySelector('#cot'), pedir, msg, bt);
-  } catch (e) { toast(e.message); }
+      const b = fm.querySelector('button'); b.disabled = true; try { await salvarEmb(cod, fid, nv); if (!currentNavigation(token)) return; PEND = { t: `Salvo: ${nv ? nv + ' unidades por caixa' : 'sem caixa'} (${nm}).`, fn: () => salvarEmb(cod, fid, antes) }; telaPrecos(cod, nome, false); } catch (e) { if (!currentNavigation(token) || e.stale) return; toast(e.message); b.disabled = false; } }; });
+    const bt = alvo.querySelector('#todos'); if (bt) bt.onclick = () => cotar(alvo.querySelector('#cot'), pedir, msg, bt, cod);
+    const quoteState = quotationDrafts.get(String(cod));
+    if (bt && quoteState) { const n = pedir.filter((f) => quoteState.sent.has(String(f.forn.id))).length; bt.textContent = `Pedir cotação a todos (${n}/${pedir.length} enviados)`; if (quoteState.expanded) cotar(alvo.querySelector('#cot'), pedir, msg, bt, cod); }
+  } catch (e) { if (currentNavigation(token) && !e.stale) persistentError(alvo.querySelector('.meta') || alvo, e, () => telaPrecos(cod, nome, false)); }
+  finally { if (currentNavigation(token)) alvo.setAttribute('aria-busy', 'false'); }
 }
-let FT = 'forn'; // Fornecedores tab filter: real suppliers by default
-async function telaForn(nome = '') {
-  $('#sair').hidden = DEMO; abas('forn'); $('#main').classList.remove('duas');
-  $('#main').innerHTML = '<label>Fornecedor<input type="search" id="qf" placeholder="nome do fornecedor" autocomplete="off"></label><div class="barra" id="ft"></div><p class="meta" id="cont">Carregando…</p><div id="lista">' + sk(4, 'alto') + '</div>'; $('#main').classList.remove('anim'); $('#qf').value = nome; if (nome) FT = 'todos';
-  let fs; try { fs = await forns(); } catch (e) { return toast(e.message); }
-  const desenhar = () => {
-    const nF = fs.filter(ehForn).length, nO = fs.length - nF;
-    $('#ft').innerHTML = [['forn', `Fornecedores (${nF})`], ['outras', `Outras entradas (${nO})`], ['todos', 'Todos']].map(([v, t]) => `<button type="button" class="chip" data-ft="${v}" aria-pressed="${FT === v}">${t}</button>`).join('');
-    const v = norm($('#qf').value), vis = fs.filter((f) => (FT === 'todos' || (FT === 'forn') === ehForn(f)) && (!v || norm(f.nome).includes(v))).slice(0, 60);
+let FT = 'forn';
+async function telaForn(context = '') {
+  rememberSearch(); const token = navigationToken(), origin = typeof context === 'object' ? context.origem : null, supplierId = typeof context === 'object' ? String(context.id) : null;
+  clearTimeout(searchTimer); searchController?.abort(); $('#sair').hidden = DEMO; abas('forn'); $('#main').onclick = null; $('#main').classList.remove('duas', 'produto-ativo', 'anim');
+  $('#main').innerHTML = `${origin ? '<button class="btn" type="button" id="return-product">Voltar sem salvar</button>' : ''}<label>Fornecedor<input type="search" id="qf" placeholder="nome do fornecedor" autocomplete="off"></label><div class="barra" id="ft"></div><p class="meta" id="cont">Carregando…</p><div id="lista" aria-busy="true">${sk(4, 'alto')}</div>`;
+  const back = () => { telaBusca(); telaPrecos(origin.cod, origin.nome); };
+  if (origin) $('#return-product').onclick = back;
+  let fs; try { fs = await forns(); if (!currentNavigation(token)) return; }
+  catch (e) { if (currentNavigation(token) && !e.stale) { $('#cont').textContent = 'Fornecedores não carregados.'; persistentError($('#lista'), e, () => telaForn(context)); } return; }
+  $('#lista').setAttribute('aria-busy', 'false');
+  if (supplierId) { FT = 'todos'; $('#qf').value = (fs.find((f) => String(f.id) === supplierId) || {}).nome || ''; }
+  else $('#qf').value = typeof context === 'string' ? context : '';
+  const capture = () => $('#lista').querySelectorAll('form').forEach((fm) => supplierDrafts.set(fm.dataset.id, { whatsapp: fm.whatsapp.value, prazo: fm.prazo.value }));
+  const draw = () => {
+    if (!currentNavigation(token)) return;
+    capture(); const active = document.activeElement, focusedId = active?.closest('form')?.dataset.id, field = active?.name, start = active?.selectionStart;
+    const nF = fs.filter(ehForn).length;
+    $('#ft').innerHTML = [['forn', `Fornecedores (${nF})`], ['outras', `Outras entradas (${fs.length - nF})`], ['todos', 'Todos']].map(([v,t]) => `<button class="chip" type="button" data-ft="${v}" aria-pressed="${FT === v}">${t}</button>`).join('');
+    const v = norm($('#qf').value), vis = fs.filter((f) => (FT === 'todos' || (FT === 'forn') === ehForn(f)) && (!v || norm(f.nome).includes(v))).slice(0,60);
     $('#cont').textContent = `${fs.filter((f) => linkZap(f.whatsapp, '')).length} de ${fs.length} fornecedores com WhatsApp` + (vis.length === 60 ? ' · mostrando 60, use a busca' : '');
-    $('#lista').innerHTML = vis.map((f) => { return `<form class="forn linhaf" data-id="${esc(f.id)}"><b class="fn">${selo(f.nome)}${esc(f.nome)}</b>
-      <label>WhatsApp<input name="whatsapp" inputmode="tel" value="${esc(f.whatsapp || '')}" placeholder="(11) 98888-7777"></label>
-      <label>Prazo (dias)<input name="prazo" type="number" min="0" max="365" value="${esc(f.prazo_dias ?? '')}"></label>
-      <button class="btn" type="submit">Salvar</button>${f.e_fornecedor === true && !f.ligado ? `<button class="btn" type="button" data-desm="${esc(f.id)}">Voltar para outras entradas</button>` : ''}${ehForn(f) ? '' : `<button class="btn" type="button" data-prom="${esc(f.id)}">É fornecedor: promover</button>`}</form>`; }).join('');
+    $('#lista').innerHTML = vis.map((f) => { const draft = supplierDrafts.get(String(f.id)) || { whatsapp: f.whatsapp || '', prazo: f.prazo_dias ?? '' }; return `<form class="forn linhaf" data-id="${esc(f.id)}"><b class="fn">${selo(f.nome)}${esc(f.nome)}</b><label>WhatsApp<input name="whatsapp" inputmode="tel" value="${esc(draft.whatsapp)}" placeholder="(11) 98888-7777"></label><label>Prazo (dias)<input name="prazo" type="number" min="0" max="365" value="${esc(draft.prazo)}"></label><button class="btn" type="submit">Salvar</button>${origin && String(f.id) === supplierId ? '<button class="btn" type="submit" name="return" value="yes">Salvar e voltar ao produto</button>' : ''}${f.e_fornecedor === true && !f.ligado ? `<button class="btn" type="button" data-desm="${esc(f.id)}">Voltar para outras entradas</button>` : ''}${ehForn(f) ? '' : `<button class="btn" type="button" data-prom="${esc(f.id)}">É fornecedor: promover</button>`}<p class="form-status" role="status"></p></form>`; }).join('') || vazioBox('vazio', 'Nenhum fornecedor encontrado. Limpe ou ajuste o filtro.');
+    if (focusedId && field) { const input = $(`#lista form[data-id="${CSS.escape(focusedId)}"] [name="${field}"]`); input?.focus({ preventScroll: true }); if (typeof start === 'number' && input?.type !== 'number') input.setSelectionRange(start,start); }
   };
-  $('#qf').oninput = desenhar; $('#ft').onclick = (ev) => { const b = ev.target.closest('button[data-ft]'); if (b) { FT = b.dataset.ft; desenhar(); } }; $('#lista').addEventListener('click', (ev) => { const b = ev.target.closest('button[data-prom]'); if (b) promover(b.dataset.prom, () => { PEND = null; desenhar(); toast('Marcado como fornecedor.'); }); const u = ev.target.closest('button[data-desm]'); if (u) { const f = fs.find((x) => String(x.id) === u.dataset.desm); salvarForn(f.id, { e_fornecedor: null }).then(() => { f.e_fornecedor = null; desenhar(); toast('Voltou para outras entradas.'); }).catch((e) => toast(e.message)); } }); desenhar(); (nome && $('#lista input[name=whatsapp]') || $('#qf')).focus();
-  $('#lista').onsubmit = async (ev) => { ev.preventDefault(); const fm = ev.target, f = fs.find((x) => String(x.id) === fm.dataset.id), b = fm.querySelector('button');
-    b.disabled = true; try { const c = { whatsapp: fm.whatsapp.value.trim() || null }; if (fm.prazo.value !== '') c.prazo_dias = Number(fm.prazo.value); /* NOT NULL column: empty = keep saved value */ await salvarForn(f.id, c); Object.assign(f, c); toast('Salvo.'); desenhar(); $(`#lista form[data-id="${CSS.escape(String(f.id))}"]`)?.classList.add('salvo'); } catch (e) { toast(e.message); b.disabled = false; } };
+  $('#qf').oninput = draw; $('#ft').onclick = (ev) => { const b = ev.target.closest('[data-ft]'); if (b) { FT = b.dataset.ft; draw(); $('#ft').querySelector(`[data-ft="${FT}"]`)?.focus(); } };
+  $('#lista').oninput = capture;
+  $('#lista').onclick = (ev) => {
+    const b = ev.target.closest('button[data-prom]'); if (b) promover(b.dataset.prom, () => { if (currentNavigation(token)) { PEND = null; draw(); toast('Marcado como fornecedor.'); } });
+    const u = ev.target.closest('button[data-desm]'); if (u) { const f = fs.find((x) => String(x.id) === u.dataset.desm); salvarForn(f.id, { e_fornecedor: null }).then(() => { if (!currentNavigation(token)) return; f.e_fornecedor = null; draw(); toast('Voltou para outras entradas.'); }).catch((e) => { if (currentNavigation(token) && !e.stale) toast(e.message); }); }
+  };
+  draw(); (supplierId && $(`#lista form[data-id="${CSS.escape(supplierId)}"] input[name="whatsapp"]`) || $('#qf')).focus();
+  $('#lista').onsubmit = async (ev) => {
+    ev.preventDefault(); const fm = ev.target, f = fs.find((x) => String(x.id) === fm.dataset.id), returnAfter = ev.submitter?.name === 'return', buttons = fm.querySelectorAll('button'); capture();
+    const submitted = { whatsapp: fm.whatsapp.value, prazo: fm.prazo.value }, c = { whatsapp: submitted.whatsapp.trim() || null }; if (submitted.prazo !== '') c.prazo_dias = Number(submitted.prazo);
+    buttons.forEach((b) => b.disabled = true); fm.setAttribute('aria-busy','true');
+    try { await salvarForn(f.id,c); if (token.session !== sessionGeneration) return; Object.assign(f,c);
+      if (!currentNavigation(token)) return;
+      fm.classList.add('salvo'); fm.querySelector('.form-status').textContent = 'Salvo.'; toast('Salvo.');
+      if (returnAfter && fm.whatsapp.value === submitted.whatsapp && fm.prazo.value === submitted.prazo) { supplierDrafts.delete(String(f.id)); back(); }
+    } catch(e) { if (currentNavigation(token) && !e.stale) { fm.querySelector('.form-status').textContent = e.message; fm.querySelector('.form-status').setAttribute('role','alert'); } }
+    finally { buttons.forEach((b) => b.disabled = false); fm.setAttribute('aria-busy','false'); if (fm.isConnected && currentNavigation(token)) (ev.submitter || fm.querySelector('button')).focus({ preventScroll: true }); }
+  };
 }
+
 const OC = 'compras-ocultos'; // supplier keys hidden from "O que subiu" on this device (not resale: market, gas station); nothing is deleted
 const ocultos = () => { try { return JSON.parse(localStorage.getItem(OC) || '[]'); } catch (_) { return []; } };
 const SUBIU = { min: 0.10, modo: 'forn' };
@@ -171,6 +288,7 @@ const ha = (d) => { const n = Math.floor((Date.now() - new Date(d + 'T12:00:00')
 const faixa = (v) => v > 0.2 ? 'alta' : v > 0.1 ? 'media' : 'leve';
 const pc = (v) => (v * 100).toFixed(1).replace('.', ',') + '%';
 async function telaSubiu(animar = true) {
+  const token = navigationToken(); rememberSearch();
   $('#sair').hidden = DEMO; abas('subiu'); $('#main').classList.remove('duas'); $('#main').classList.toggle('anim', animar);
   const chips = (arr, atual, att) => arr.map(([v, t]) => `<button type="button" class="chip" data-${att}="${v}" aria-pressed="${String(v) === String(atual)}">${t}</button>`).join('');
   $('#main').innerHTML = `<div class="barra"><span>Mostrar aumentos a partir de</span>${chips([[0.05, '5%'], [0.1, '10%'], [0.2, '20%'], [0.3, '30%']], SUBIU.min, 'min')}</div>
@@ -179,10 +297,10 @@ async function telaSubiu(animar = true) {
   $('#main').onclick = (ev) => { const b = ev.target.closest('button[data-min],button[data-modo]'); if (!b) return; if (b.dataset.min) SUBIU.min = Number(b.dataset.min); else SUBIU.modo = b.dataset.modo; telaSubiu(false); };
   try {
     LINHAS = LINHAS || await todas(); const oc = new Set(ocultos()), fs = await forns().catch(() => []);
-    const ach = achaForn(fs), eh = (x) => ehForn(ach(x.cnpj_fornecedor, x.fornecedor)), outrasL = subiram(LINHAS.filter((x) => !eh(x)), SUBIU.min).filter((x) => !oc.has(x.chave));
+    if (!currentNavigation(token)) return; const ach = achaForn(fs), eh = (x) => ehForn(ach(x.cnpj_fornecedor, x.fornecedor)), outrasL = subiram(LINHAS.filter((x) => !eh(x)), SUBIU.min).filter((x) => !oc.has(x.chave));
     const todos = subiram(LINHAS.filter(eh), SUBIU.min).filter((x) => !oc.has(x.chave)), r = todos.filter((x) => !x.conferir), conf = todos.filter((x) => x.conferir);
     const nm = await nomesDe([...new Set(todos.map((x) => x.codigo))]), nome = (x) => nm[x.codigo] || x.codigo;
-    const imp = (x) => (x.agora - x.antes) * x.qtd, topA = r[0], topI = [...r].sort((a, b) => imp(b) - imp(a))[0];
+    if (!currentNavigation(token)) return; const imp = (x) => (x.agora - x.antes) * x.qtd, topA = r[0], topI = [...r].sort((a, b) => imp(b) - imp(a))[0];
     $('#resumo').innerHTML = r.length ? `<div class="c c-total" style="--i:0">${ico('up')}<b>${r.length}</b><span>produtos ficaram mais caros</span></div><div class="c c-alta" style="--i:1">${ico('alert')}<b>${r.filter((x) => x.variacao > 0.2).length}</b><span>subiram mais de 20%</span></div>
       <div class="c c-top" style="--i:2">${ico('tag')}<b class="nm">${esc(nome(topA))}</b><span>maior aumento: ▲ ${pc(topA.variacao)}</span></div>${imp(topI) > 0 ? `<div class="c c-imp" style="--i:3">${ico('coin')}<b class="nm">${esc(nome(topI))}</b><span>maior impacto: ${brl(imp(topI))} a mais na última compra</span></div>` : ''}`
       : vazioBox('ok', `Nenhum produto subiu mais de ${Math.round(SUBIU.min * 100)}% por enquanto. Boa notícia.${SUBIU.min > 0.05 ? ' Tente um limite menor.' : ''}`);
@@ -204,16 +322,22 @@ async function telaSubiu(animar = true) {
       const pr = t.closest('button[data-prom]'); if (pr) return promover(pr.dataset.prom, () => telaSubiu(false));
       const o = t.closest('button[data-ocultar]'); if (o) { localStorage.setItem(OC, JSON.stringify([...new Set([...ocultos(), o.dataset.ocultar])])); toast('Fornecedor escondido. Dá para mostrar de novo no fim da lista.'); return telaSubiu(false); }
       if (t.id === 'desfazer') { localStorage.removeItem(OC); telaSubiu(false); } };
-  } catch (e) { $('#resumo').innerHTML = vazioBox('erro', 'Não deu para carregar agora. Confira a internet e tente de novo.'); $('#lista').innerHTML = ''; toast(e.message); }
+  } catch (e) { if (!currentNavigation(token) || e.stale) return; $('#resumo').innerHTML = vazioBox('erro', 'Não deu para carregar agora. Confira a internet e tente de novo.'); $('#lista').innerHTML = ''; toast(e.message); }
 }
-async function iniciar() {
+async function iniciar(email = '') {
+  const generation = sessionGeneration;
   if (DEMO) { forns().catch(() => {}); return telaBusca(); }
   if (!sess) return telaLogin();
-  try { if (!(await temAcesso())) { guardar(null); return telaLogin('Este login não tem acesso a Compras.'); } } catch (e) { return telaLogin(e.message); }
+  try { const access = await temAcesso(); assertSession(generation); if (!access) { guardar(null); return telaLogin('Este login não tem acesso a Compras.', email); } } catch (e) { if (!e.stale) return telaLogin(e.message, email); return; }
   forns().catch(() => {}); // preload while the user types the search
   telaBusca(); // landing = Produtos; telaSubiu kept but no tab (user decision 17/12: report, not a task)
 }
 $('#nav').onclick = (ev) => { const b = ev.target.closest('button[data-aba]'); if (b) (b.dataset.aba === 'forn' ? telaForn : b.dataset.aba === 'subiu' ? telaSubiu : telaBusca)(); };
-$('#sair').onclick = () => { guardar(null); telaLogin(); };
+$('#sair').onclick = () => {
+  const token = sess?.access_token; guardar(null); telaLogin();
+  if (token && !DEMO) readRequest(CFG.supabaseUrl + '/auth/v1/logout?scope=local', { method: 'POST', headers: { apikey: CFG.anonKey, Authorization: 'Bearer ' + token } }).then((r) => { if (!r.ok && ![401,403,404].includes(r.status)) throw new Error(); }).catch(() => { if (!sess) toast('Você saiu deste app. Não foi possível confirmar o encerramento no servidor.'); });
+};
 if (!DEMO && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 iniciar();
+
+if ('ResizeObserver' in window) { const header = document.querySelector('.top'); const measure = () => document.documentElement.style.setProperty('--header-height', header.getBoundingClientRect().height + 'px'); new ResizeObserver(measure).observe(header); measure(); }
