@@ -6,6 +6,14 @@ const fdata = (s) => (s ? s.split('-').reverse().join('/') : '');
 const D = DEMO ? await import('./demo.js?v=13') : null; // demo: sample data in memory, nothing leaves the browser
 let sess = null; try { sess = JSON.parse(localStorage.getItem(SK) || 'null'); } catch (_) {}
 let sessionGeneration = 0, refreshFlight = null;
+const lerSessao = () => { try { return JSON.parse(localStorage.getItem(SK) || 'null'); } catch (_) { return null; } };
+// Portal / another tab owns the key too: a refresh may only write or clear it if it still holds the refresh_token we sent.
+// Same user already renewed -> adopt that session (true). Key empty or other user -> reload, never overwrite (throws stale).
+function outraSessao(enviado) {
+  if (DEMO) return false; const c = lerSessao(); if (c?.refresh_token === enviado) return false;
+  if (c && c.user?.id === sess?.user?.id) { sess = c; return true; }
+  location.reload(); throw Object.assign(new Error('Sessão trocada.'), { stale: true });
+}
 function assertSession(g) { if (g !== sessionGeneration) throw Object.assign(new Error('Sessão encerrada.'), { stale: true }); }
 function clearSessionData() { sessionGeneration++; refreshFlight = null; HIST.clear(); REL.clear(); REL_WRITES.clear(); FORN = null; PEND = null; LINHAS = null; resetUiState(); }
 const guardar = (s) => { if (!s || !sess || sess.user?.id !== s.user?.id) clearSessionData(); sess = s; s ? localStorage.setItem(SK, JSON.stringify(s)) : localStorage.removeItem(SK); };
@@ -21,12 +29,12 @@ async function auth(grant, body, generation = sessionGeneration) {
   const { response: r, next } = await readRequest(CFG.supabaseUrl + '/auth/v1/token?grant_type=' + grant, { method: 'POST', headers: { apikey: CFG.anonKey, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, async (response) => ({ response, next: response.ok ? await response.json() : null }));
   assertSession(generation);
   if (!r.ok) throw Object.assign(new Error(grant === 'password' ? 'Login não aceito.' : r.status >= 500 ? 'Não foi possível renovar a sessão agora. Tente de novo.' : 'Sessão expirada. Entre de novo.'), { invalidSession: grant === 'refresh_token' && [400,401,403].includes(r.status) });
-  assertSession(generation); guardar(next);
+  assertSession(generation); if (grant === 'refresh_token' && outraSessao(body.refresh_token)) return; guardar(next);
 }
 function refreshSession(generation, token) {
-  assertSession(generation);
+  assertSession(generation); if (outraSessao(token)) return;
   if (!refreshFlight) {
-    const flight = auth('refresh_token', { refresh_token: token }, generation).catch((e) => { assertSession(generation); if (e.invalidSession) { guardar(null); telaLogin(e.message); } throw e; }).finally(() => { if (refreshFlight === flight) refreshFlight = null; }); refreshFlight = flight;
+    const flight = auth('refresh_token', { refresh_token: token }, generation).catch((e) => { assertSession(generation); if (e.invalidSession) { if (outraSessao(token)) return; guardar(null); telaLogin(e.message); } throw e; }).finally(() => { if (refreshFlight === flight) refreshFlight = null; }); refreshFlight = flight;
   }
   return refreshFlight;
 }
@@ -337,6 +345,9 @@ $('#sair').onclick = () => {
   const token = sess?.access_token; guardar(null); telaLogin();
   if (token && !DEMO) readRequest(CFG.supabaseUrl + '/auth/v1/logout?scope=local', { method: 'POST', headers: { apikey: CFG.anonKey, Authorization: 'Bearer ' + token } }).then((r) => { if (!r.ok && ![401,403,404].includes(r.status)) throw new Error(); }).catch(() => { if (!sess) toast('Você saiu deste app. Não foi possível confirmar o encerramento no servidor.'); });
 };
+const mudouDono = () => { if (!DEMO && (lerSessao()?.user?.id ?? null) !== (sess?.user?.id ?? null)) location.reload(); }; // someone else signed in/out through the Portal; same-user renewals keep the page
+addEventListener('storage', (e) => { if (e.key === SK || e.key === null) mudouDono(); });
+addEventListener('pageshow', (e) => { if (e.persisted) mudouDono(); }); // Forward/Back cache
 if (!DEMO && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 iniciar();
 
