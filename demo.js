@@ -59,3 +59,11 @@ export const salvarFornecedor = async (id, campos) => { Object.assign(FORN.find(
 
 export const todas = async () => [...SEMENTE, ...deNotas()];
 export const nomes = async (cods) => Object.fromEntries(PRODUTOS.filter((p) => cods.includes(p.codigo_interno)).map((p) => [p.codigo_interno, p.descricao]));
+
+// Hora de comprar: codigo, stock, months sold, avg/month, best month, value/month, last purchase
+export const hora = async () => [['20110', 40, 3, 300, 360, 11000, 12], ['10231', 0, 3, 22, 30, 1250, 40], ['20115', 25, 3, 60, 70, 1100, 20], ['50010', 3, 2, 18, 30, 90, 60], ['10240', 30, 3, 40, 45, 140, 35],
+  ['40001', -6, 3, 12, 15, 120, 50], ['50030', 0, 2, 5, 14, 1400, 90], ['30500', 2, 3, 9, 11, 310, -1], ['10310', -4, 3, 6, 8, 500, 45]].map(([codigo_interno, estoque, meses, media_mes, maior_mes, valor_mes, h]) => {
+  const p = PRODUTOS.find((x) => x.codigo_interno === codigo_interno);
+  const compra = new Date(Date.UTC(2026, 11, 11) - h * 864e5).toISOString().slice(0, 10);
+  return { ...p, estoque, reserva: codigo_interno === '10310' ? 20 : 0, estoque_data: '2026-12-11', vendas_de: '2026-09-01', vendas_ate: '2026-11-01', meses, media_mes, maior_mes, valor_mes, dias: Math.round(Math.max(estoque, 0) / (media_mes * 3 / 91) * 10) / 10, ultima_compra: compra, ultima_entrada: compra };
+});

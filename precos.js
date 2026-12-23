@@ -50,3 +50,17 @@ export function comparar(hist, rels, acha) {
     .map((s) => ({ ...s, fornecedor: s.forn.nome, ultimo: null, prazo: s.prazo ?? s.forn.prazo_dias ?? null }));
   return [...com, ...sem];
 }
+
+// "Hora de comprar": rows from the compras_hora_de_comprar view -> what runs out within `limite` days, biggest monthly sales value first.
+// estoque is already net of reservations; below zero but covered by reserva = customers reserved more than there is, a real shortage.
+// dias is counted from the stock date, so what sold since then (estimate) is taken off up to `hoje` (YYYY-MM-DD). Only products that sold in 2+ of the 3 months (one-off sales are not a rhythm).
+// conferir = the number itself looks wrong or one month made the average: a person decides, no quantity is suggested.
+export function horaDeComprar(linhas, hoje, limite = 15, alvo = 30) {
+  const r = linhas.map((l) => ({ ...l, estoque: Number(l.estoque), reserva: Number(l.reserva), media: Number(l.media_mes), idade: Math.max(0, (Date.parse(hoje) - Date.parse(l.estoque_data)) / 864e5), valor: Number(l.valor_mes), maior: Number(l.maior_mes) }))
+    .map((l) => ({ ...l, dias: Math.max(0, Number(l.dias) - l.idade), sobra: l.estoque < 0 ? l.estoque : Math.max(0, l.estoque - l.media / 30.4 * l.idade) }))
+    .filter((l) => l.meses >= 2 && l.dias <= limite)
+    .map((l) => ({ ...l, motivo: l.estoque + l.reserva < 0 ? 'negativo' : l.maior > l.media * 3 * 0.8 ? 'pico' : l.ultima_entrada >= l.estoque_data ? 'chegou' : null }))
+    .map((l) => ({ ...l, sugestao: l.motivo ? null : Math.max(1, Math.ceil(l.media * alvo / 30.4 - l.sobra)) }))
+    .sort((a, b) => b.valor - a.valor);
+  return { comprar: r.filter((l) => !l.motivo), conferir: r.filter((l) => l.motivo) };
+}

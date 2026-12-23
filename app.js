@@ -1,9 +1,9 @@
-import { linkZap, subiram, comparar } from './precos.js?v=9';
+import { linkZap, subiram, comparar, horaDeComprar } from './precos.js?v=10';
 const CFG = window.TALENTO_CFG, DEMO = !!CFG.demo, $ = (s) => document.querySelector(s), SK = 'compras-sessao'; // own session key: separate from the Conferência app
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
 const fdata = (s) => (s ? s.split('-').reverse().join('/') : '');
-const D = DEMO ? await import('./demo.js?v=13') : null; // demo: sample data in memory, nothing leaves the browser
+const D = DEMO ? await import('./demo.js?v=14') : null; // demo: sample data in memory, nothing leaves the browser
 let sess = null; try { sess = JSON.parse(localStorage.getItem(SK) || 'null'); } catch (_) {}
 let sessionGeneration = 0, refreshFlight = null;
 const lerSessao = () => { try { return JSON.parse(localStorage.getItem(SK) || 'null'); } catch (_) { return null; } };
@@ -15,7 +15,7 @@ function outraSessao(enviado) {
   location.reload(); throw Object.assign(new Error('Sessão trocada.'), { stale: true });
 }
 function assertSession(g) { if (g !== sessionGeneration) throw Object.assign(new Error('Sessão encerrada.'), { stale: true }); }
-function clearSessionData() { sessionGeneration++; refreshFlight = null; HIST.clear(); REL.clear(); REL_WRITES.clear(); FORN = null; PEND = null; LINHAS = null; resetUiState(); }
+function clearSessionData() { sessionGeneration++; refreshFlight = null; HIST.clear(); REL.clear(); REL_WRITES.clear(); FORN = null; PEND = null; LINHAS = null; HORA_L = null; resetUiState(); }
 const guardar = (s) => { if (!s || !sess || sess.user?.id !== s.user?.id) clearSessionData(); sess = s; s ? localStorage.setItem(SK, JSON.stringify(s)) : localStorage.removeItem(SK); };
 function toast(t) { const e = $('#toast'); clearTimeout(toastTimer); e.textContent = t; e.hidden = false; toastTimer = setTimeout(() => { e.hidden = true; }, 3500); }
 async function readRequest(url, opt = {}, consume = (response) => response) {
@@ -332,6 +332,37 @@ async function telaSubiu(animar = true) {
       if (t.id === 'desfazer') { localStorage.removeItem(OC); telaSubiu(false); } };
   } catch (e) { if (!currentNavigation(token) || e.stale) return; $('#resumo').innerHTML = vazioBox('erro', 'Não deu para carregar agora. Confira a internet e tente de novo.'); $('#lista').innerHTML = ''; toast(e.message); }
 }
+let HORA_L = null; const HORA = { limite: 15, scroll: 0 }; // rows cached until the page reloads; scroll kept for coming back from a product
+const horaLinhas = () => HORA_L || (HORA_L = (DEMO ? D.hora() : rest('/rest/v1/compras_hora_de_comprar?select=*&meses=gte.2&dias=lte.90&order=valor_mes.desc,codigo_interno&limit=1000')).catch((e) => { HORA_L = null; throw e; })); // shortcut: 1000 rows max and stock up to 60 days old, page it when the list gets near that
+const qtd = (n) => Number(n).toLocaleString('pt-BR', { maximumFractionDigits: 1 });
+const MOTIVO = { negativo: 'estoque negativo no HighSoft', pico: 'um mês só puxou a média', chegou: 'entrou depois desse estoque' };
+async function telaHora() {
+  rememberSearch(); const token = navigationToken(); clearTimeout(searchTimer); searchController?.abort();
+  $('#sair').hidden = DEMO; abas('hora'); $('#main').onclick = null; $('#main').classList.remove('duas', 'produto-ativo', 'anim');
+  $('#main').innerHTML = `<div id="hora" aria-busy="true">${sk(5)}</div>`;
+  let linhas; try { linhas = await horaLinhas(); if (!currentNavigation(token)) return; }
+  catch (e) { if (currentNavigation(token) && !e.stale) persistentError($('#hora'), e, telaHora); return; }
+  $('#hora').setAttribute('aria-busy', 'false');
+  if (!linhas.length) { $('#hora').innerHTML = vazioBox('vazio', 'Nenhum produto acabando nos próximos 30 dias, ou o estoque ainda não foi carregado.'); return; }
+  const l0 = linhas[0], idade = Math.floor((Date.now() - new Date(l0.estoque_data + 'T12:00:00')) / 864e5), mes = (d) => d.slice(5, 7) + '/' + d.slice(0, 4);
+  const linha = (l) => `<div class="prod hora"><div class="prod-txt"><b>${esc(l.descricao)}</b><small>${esc(l.codigo_interno)} · vende ${qtd(l.media)} ${esc(l.unidade)} por mês · ${l.estoque < 0 && !(l.estoque + l.reserva < 0) ? `faltam ${qtd(-l.estoque)} para o que já está reservado` : `livre em ${fdata(l.estoque_data).slice(0, 5)}: ${qtd(l.estoque)}`} · ${l.ultima_compra ? 'última compra ' + ha(l.ultima_compra) : 'sem compra registrada de fornecedor'}</small></div>
+    <span class="chip-f ${l.motivo ? 'conf' : l.dias < 3 ? 'alta' : l.dias <= 7 ? 'media' : 'leve'}">${l.motivo === 'negativo' ? 'conferir' : l.estoque < 0 ? 'faltando' : l.estoque === 0 ? 'acabou' : l.dias < 1 ? 'deve ter acabado' : Math.floor(l.dias) + (l.dias < 2 ? ' dia' : ' dias')}</span>
+    <span class="sug">${l.motivo ? MOTIVO[l.motivo] : `comprar ${qtd(l.sugestao)} ${esc(l.unidade)}`}</span><button type="button" class="btn peq" data-ver="${esc(l.codigo_interno)}" data-nome="${esc(l.descricao)}">Ver preços</button></div>`;
+  const draw = () => {
+    const { comprar, conferir } = horaDeComprar(linhas, new Date().toLocaleDateString('sv'), HORA.limite);
+    $('#hora').innerHTML = `<p class="${idade > 3 ? 'aviso' : 'meta'}">Estoque de <b>${fdata(l0.estoque_data)}</b> (${ha(l0.estoque_data)}). Os dias que faltam são uma estimativa: descontam o que costuma vender desde essa data.${idade > 3 ? ' Está antigo: confira na loja antes de comprar.' : ''}</p>
+      <div class="barra"><span>Acaba em até</span>${[7, 15, 30].map((d) => `<button type="button" class="chip" data-lim="${d}" aria-pressed="${d === HORA.limite}">${d} dias</button>`).join('')}</div>
+      <p class="meta" role="status">${comprar.length} para comprar · ${conferir.length} para conferir. Primeiro os que mais vendem em reais.</p>
+      ${comprar.map(linha).join('') || vazioBox('ok', 'Nada para comprar nesse prazo.')}
+      ${conferir.length ? `<details class="grupo conf"><summary>${conferir.length} para conferir antes de comprar</summary>${conferir.map(linha).join('')}</details>` : ''}
+      <p class="meta">Média do que foi faturado de ${mes(l0.vendas_de)} a ${mes(l0.vendas_ate)}. "Livre" já desconta o que está reservado para clientes. A quantidade é para durar 30 dias. Só entram produtos vendidos em pelo menos 2 dos 3 meses.</p>`;
+  };
+  draw(); scrollTo(0, HORA.scroll);
+  $('#hora').onclick = (ev) => {
+    const c = ev.target.closest('button[data-lim]'); if (c) { HORA.limite = Number(c.dataset.lim); draw(); $(`#hora [data-lim="${HORA.limite}"]`).focus(); return; }
+    const v = ev.target.closest('button[data-ver]'); if (v) { HORA.scroll = scrollY; telaBusca(); telaPrecos(v.dataset.ver, v.dataset.nome); }
+  };
+}
 async function iniciar(email = '') {
   const generation = sessionGeneration;
   if (DEMO) { forns().catch(() => {}); return telaBusca(); }
@@ -340,7 +371,7 @@ async function iniciar(email = '') {
   forns().catch(() => {}); // preload while the user types the search
   telaBusca(); // landing = Produtos; telaSubiu kept but no tab (user decision 17/12: report, not a task)
 }
-$('#nav').onclick = (ev) => { const b = ev.target.closest('button[data-aba]'); if (b) (b.dataset.aba === 'forn' ? telaForn : b.dataset.aba === 'subiu' ? telaSubiu : telaBusca)(); };
+$('#nav').onclick = (ev) => { const b = ev.target.closest('button[data-aba]'); if (b) (b.dataset.aba === 'forn' ? telaForn : b.dataset.aba === 'hora' ? telaHora : b.dataset.aba === 'subiu' ? telaSubiu : telaBusca)(); };
 $('#sair').onclick = () => {
   const token = sess?.access_token; guardar(null); telaLogin();
   if (token && !DEMO) readRequest(CFG.supabaseUrl + '/auth/v1/logout?scope=local', { method: 'POST', headers: { apikey: CFG.anonKey, Authorization: 'Bearer ' + token } }).then((r) => { if (!r.ok && ![401,403,404].includes(r.status)) throw new Error(); }).catch(() => { if (!sess) toast('Você saiu deste app. Não foi possível confirmar o encerramento no servidor.'); });
