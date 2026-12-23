@@ -1,6 +1,6 @@
 /* Shell cache (network-first). Own cache name: must differ from the Conferência app. */
-const VERSAO = 'talento-compras-v16';
-const ARQUIVOS = ['./', 'index.html', 'styles.css', 'app.js', 'precos.js', 'config.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
+const VERSAO = 'talento-compras-v17';
+const ARQUIVOS = ['./', 'index.html', 'padrao.css', 'styles.css', 'app.js', 'precos.js', 'config.js', 'manifest.json', 'marca.png', 'logo.png', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(VERSAO).then((c) => c.addAll(ARQUIVOS)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== VERSAO && k.startsWith('talento-compras')).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', (e) => {

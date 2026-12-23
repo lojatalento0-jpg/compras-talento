@@ -1,8 +1,8 @@
 import { linkZap, subiram, comparar, horaDeComprar } from './precos.js?v=10';
-const CFG = window.TALENTO_CFG, DEMO = !!CFG.demo, $ = (s) => document.querySelector(s), SK = 'compras-sessao'; // own session key: separate from the Conferência app
+const CFG = window.TALENTO_CFG, DEMO = !!CFG.demo, $ = (s) => document.querySelector(s), SK = 'compras-sessao', SUB = 'Preço por fornecedor'; // own session key: separate from the Conferência app
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
-const fdata = (s) => (s ? s.split('-').reverse().join('/') : '');
+const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.'); // 1.234,56
+const fdata = (s) => (s ? s.split('-').reverse().join('/').replace('/' + new Date().getFullYear(), '') : ''); // year only when it is not the current one
 const D = DEMO ? await import('./demo.js?v=14') : null; // demo: sample data in memory, nothing leaves the browser
 let sess = null; try { sess = JSON.parse(localStorage.getItem(SK) || 'null'); } catch (_) {}
 let sessionGeneration = 0, refreshFlight = null;
@@ -18,11 +18,12 @@ function assertSession(g) { if (g !== sessionGeneration) throw Object.assign(new
 function clearSessionData() { sessionGeneration++; refreshFlight = null; HIST.clear(); REL.clear(); REL_WRITES.clear(); FORN = null; PEND = null; LINHAS = null; HORA_L = null; resetUiState(); }
 const guardar = (s) => { if (!s || !sess || sess.user?.id !== s.user?.id) clearSessionData(); sess = s; s ? localStorage.setItem(SK, JSON.stringify(s)) : localStorage.removeItem(SK); };
 function toast(t) { const e = $('#toast'); clearTimeout(toastTimer); e.textContent = t; e.hidden = false; toastTimer = setTimeout(() => { e.hidden = true; }, 3500); }
+const rede = (e) => { throw e instanceof TypeError ? new Error('Sem conexão com o servidor. Confira a internet e tente de novo.') : e; }; // fetch reports a network failure as TypeError, in English
 async function readRequest(url, opt = {}, consume = (response) => response) {
   const controller = new AbortController(), abort = () => controller.abort(), timer = setTimeout(abort, 20000);
   opt.signal?.addEventListener('abort', abort, { once: true }); if (opt.signal?.aborted) abort();
   try { return await consume(await fetch(url, { ...opt, signal: controller.signal })); }
-  catch (e) { if (e.name === 'AbortError' && !opt.signal?.aborted) throw new Error('A consulta demorou demais. Confira a internet e tente de novo.'); throw e; }
+  catch (e) { if (e.name === 'AbortError' && !opt.signal?.aborted) throw new Error('A consulta demorou demais. Confira a internet e tente de novo.'); rede(e); }
   finally { clearTimeout(timer); opt.signal?.removeEventListener('abort', abort); }
 }
 async function auth(grant, body, generation = sessionGeneration) {
@@ -43,10 +44,10 @@ async function rest(path, opt = {}, retry = true, generation = sessionGeneration
   const headers = { apikey: CFG.anonKey, Authorization: 'Bearer ' + (token || CFG.anonKey), 'Content-Type': 'application/json', ...(opt.headers || {}) };
   const read = !opt.method || opt.method === 'GET' || path.includes('/rpc/buscar_produto_rapido');
   const url = CFG.supabaseUrl + path, options = { ...opt, headers };
-  const result = read ? await readRequest(url, options, async (response) => ({ response, text: response.ok ? await response.text() : null })) : { response: await fetch(url, options) };
+  const result = read ? await readRequest(url, options, async (response) => ({ response, text: response.ok ? await response.text() : null })) : { response: await fetch(url, options).catch(rede) };
   const r = result.response; assertSession(generation);
   if (r.status === 401 && sess && retry) { if (sess.access_token === token) await refreshSession(generation, sess.refresh_token); assertSession(generation); return rest(path, opt, false, generation); }
-  if (!r.ok) throw new Error('Servidor respondeu ' + r.status);
+  if (!r.ok) throw Object.assign(new Error('O servidor respondeu com erro ' + r.status + '. Tente de novo em alguns minutos.'), { status: r.status });
   const t = read ? result.text : await r.text(); assertSession(generation); return t ? JSON.parse(t) : null;
 }
 const buscar = (q, signal) => DEMO ? D.buscar(q) : rest('/rest/v1/rpc/buscar_produto_rapido', { method: 'POST', signal, body: JSON.stringify({ q, limite: 20 }) });
@@ -72,13 +73,13 @@ const ico = (n) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${IC
 const ILUS = { ok: '<circle cx="60" cy="48" r="32" class="i1"/><path d="M44 49l12 12 22-24" class="i2"/>', erro: '<path d="M30 66a16 16 0 010-32 22 22 0 0142-6 18 18 0 018 38z" class="i1"/><path d="M52 44l16 16M68 44L52 60" class="i2"/>', vazio: '<rect x="28" y="30" width="64" height="42" rx="9" class="i1"/><circle cx="58" cy="50" r="11" class="i2"/><path d="M67 59l13 13" class="i2"/>' };
 const vazioBox = (t, txt) => `<div class="vazio"><div class="ilus"><svg viewBox="0 0 120 96" role="img" aria-label="">${ILUS[t]}</svg></div><p>${txt}</p></div>`;
 const sk = (n, c = '') => Array.from({ length: n }, () => `<div class="sk ${c}"></div>`).join('');
-const selo = (nome) => { let h = 0; for (const ch of String(nome)) h = (h * 31 + ch.charCodeAt(0)) % 360; return `<span class="selo" style="--h:${h}" aria-hidden="true">${esc((String(nome).trim()[0] || '?').toUpperCase())}</span>`; };
+const selo = (nome) => `<span class="selo" aria-hidden="true">${esc((String(nome).trim()[0] || '?').toUpperCase())}</span>`;
 const norm = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 let FORN = null; // supplier list, loaded once; edits update these objects in place
 const FSEL = 'id,nome,whatsapp,prazo_dias,codigo_highsoft';
 async function ligadosIds() {
   try { return new Set((await rest('/rest/v1/compras_fornecedores_ligados?select=fornecedor_id')).map((x) => String(x.fornecedor_id))); }
-  catch (e) { if (e.stale || !/Servidor respondeu (400|404)/.test(e.message)) throw e; }
+  catch (e) { if (e.stale || ![400, 404].includes(e.status)) throw e; }
   const ids = new Set();
   for (let o = 0; ; o += 1000) { const rows = await rest('/rest/v1/compras_produto_fornecedor?select=fornecedor_id&order=codigo_interno,fornecedor_id&limit=1000&offset=' + o); rows.forEach((x) => ids.add(String(x.fornecedor_id))); if (rows.length < 1000) return ids; }
 }
@@ -89,7 +90,7 @@ const forns = () => {
     assertSession(generation);
     if (DEMO) return D.listarFornecedores();
     const q = (c) => rest('/rest/v1/compras_fornecedores?select=' + FSEL + c + '&ativo=eq.true&order=nome&limit=1000');
-    const [fs, lig] = await Promise.all([q(',e_fornecedor').catch((e) => { if (e.stale || !/Servidor respondeu 400/.test(e.message)) throw e; return q(''); }), ligadosIds()]);
+    const [fs, lig] = await Promise.all([q(',e_fornecedor').catch((e) => { if (e.stale || e.status !== 400) throw e; return q(''); }), ligadosIds()]);
     fs.forEach((f) => { f.ligado = lig.has(String(f.id)); }); return fs;
   }).then((fs) => { assertSession(generation); return fs; }).catch((e) => { if (FORN === pending) FORN = null; throw e; });
   FORN = pending; return pending;
@@ -129,7 +130,7 @@ const relacoes = async (cod) => {
   const rows = await pending; assertSession(generation);
   if (REL_WRITES.has(cod) || REL.get(cod) !== pending) return relacoes(cod); return rows;
 };
-const abas = (a) => { $('#nav').hidden = false; document.querySelectorAll('#nav button').forEach((b) => b.setAttribute('aria-current', b.dataset.aba === a ? 'page' : 'false')); };
+const abas = (a) => { $('#nav').hidden = false; $('#quem').textContent = (!DEMO && sess?.user?.email) || SUB; document.querySelectorAll('#nav button').forEach((b) => b.setAttribute('aria-current', b.dataset.aba === a ? 'page' : 'false')); };
 const temAcesso = async () => (await rest('/rest/v1/compras_usuarios?select=user_id')).length > 0; // RLS: only own row is visible
 
 let navigationGeneration = 0, toastTimer = 0, searchTimer = 0, searchController = null;
@@ -144,7 +145,7 @@ const navigationToken = () => ({ nav: ++navigationGeneration, session: sessionGe
 const currentNavigation = (t) => t.nav === navigationGeneration && t.session === sessionGeneration;
 function persistentError(el, error, retry) {
   el.setAttribute('aria-busy', 'false');
-  el.innerHTML = `<div class="estado-erro" role="alert"><p>${esc(error.message || 'Não deu para carregar agora.')}</p><button class="btn" type="button">Tentar novamente</button></div>`;
+  el.innerHTML = `<div class="aviso erro" role="alert"><p>${esc(error.message || 'Não deu para carregar agora.')}</p><button class="btn" type="button">Tentar de novo</button></div>`;
   el.querySelector('button').onclick = retry;
 }
 function rememberSearch() {
@@ -153,9 +154,9 @@ function rememberSearch() {
 }
 function telaLogin(msg, email = '') {
   const token = navigationToken(); clearTimeout(searchTimer); searchController?.abort();
-  $('#sair').hidden = true; $('#nav').hidden = true; $('#main').classList.remove('duas', 'produto-ativo'); $('#main').onclick = null;
-  $('#main').innerHTML = `<form id="f">${msg ? `<p class="erro form-status" role="alert" tabindex="-1">${esc(msg)}</p>` : ''}<label>E-mail<input type="email" name="email" autocomplete="username" value="${esc(email)}" required></label><label>Senha<input type="password" name="senha" autocomplete="current-password" required></label><button class="btn primario" style="width:100%" type="submit">Entrar</button></form>`;
-  (msg ? $('#f .form-status') : $('#f input')).focus();
+  $('#sair').hidden = true; $('#nav').hidden = true; $('#quem').textContent = SUB; $('#main').classList.remove('duas', 'produto-ativo'); $('#main').onclick = null;
+  $('#main').innerHTML = `<form id="f" class="cartao entrada"><img src="logo.png" alt="Talento Construção, Móveis e Decoração"><h2>Entre no Compras</h2>${msg ? `<p class="aviso erro" role="alert" tabindex="-1">${esc(msg)}</p>` : ''}<label class="campo">E-mail<input type="email" name="email" autocomplete="username" value="${esc(email)}" required></label><label class="campo">Senha<input type="password" name="senha" autocomplete="current-password" required></label><button class="btn principal largo" type="submit">Entrar</button></form>`;
+  (msg ? $('#f .aviso') : $('#f input')).focus();
   $('#f').onsubmit = async (ev) => {
     ev.preventDefault(); const fm = ev.target, b = fm.querySelector('button'), address = fm.email.value.trim(); b.disabled = true; b.textContent = 'Entrando…'; fm.setAttribute('aria-busy', 'true');
     try { await auth('password', { email: address, password: fm.senha.value }); if (!fm.isConnected) return; await iniciar(address); }
@@ -168,7 +169,7 @@ function telaBusca() {
   $('#sair').hidden = DEMO; abas('precos'); $('#main').onclick = null;
   $('#main').classList.add('duas'); $('#main').classList.remove('anim', 'produto-ativo');
   if ($('#q') && $('#dir')) { $('#q').focus({ preventScroll: true }); window.scrollTo(0, searchSnapshot.page); return; }
-  $('#main').innerHTML = `<div class="lado"><label>Produto<input type="search" id="q" placeholder="fita crepe branca · código · EAN" autocomplete="off" enterkeyhint="search"></label><div id="res" aria-live="polite"></div></div><section id="dir" aria-live="polite"></section>`;
+  $('#main').innerHTML = `<div class="lado"><label class="campo">Produto<input type="search" id="q" placeholder="fita crepe branca · código · EAN" autocomplete="off" enterkeyhint="search"></label><div id="res" aria-live="polite"></div></div><section id="dir" aria-live="polite">${vazioBox('vazio', 'Busque um produto para comparar o preço de cada fornecedor.')}</section>`;
   let seq = 0; const q = $('#q'), results = $('#res'), owner = sessionGeneration;
   q.value = searchSnapshot.query; results.innerHTML = searchSnapshot.html; results.scrollTop = searchSnapshot.scroll; q.focus();
   const run = async (my, value) => {
@@ -176,7 +177,7 @@ function telaBusca() {
     results.setAttribute('aria-busy', 'true'); results.innerHTML = sk(2);
     const valid = () => my === seq && owner === sessionGeneration && q.isConnected && !controller.signal.aborted;
     try { const r = await buscar(value, controller.signal); if (!valid()) return;
-      results.innerHTML = !r.length ? vazioBox('vazio', 'Nada encontrado. Tente outras palavras ou o código.') : r.map((p) => `<div class="prod"><div class="prod-txt"><b>${esc(p.descricao)}</b><small>${esc(p.codigo_interno)}${p.marca ? ' · ' + esc(p.marca) : ''}</small></div><button type="button" class="btn primario" data-cod="${esc(p.codigo_interno)}" data-nome="${esc(p.descricao)}">Ver preços</button></div>`).join(''); rememberSearch();
+      results.innerHTML = !r.length ? vazioBox('vazio', 'Nada encontrado. Tente outras palavras ou o código.') : r.map((p) => `<div class="prod"><div class="prod-txt"><b>${esc(p.descricao)}</b><small>${esc(p.codigo_interno)}${p.marca ? ' · ' + esc(p.marca) : ''}</small></div><button type="button" class="btn" data-cod="${esc(p.codigo_interno)}" data-nome="${esc(p.descricao)}">Ver preços</button></div>`).join(''); rememberSearch();
     } catch (e) { if (valid() && !e.stale) persistentError(results, e, () => run(++seq, q.value.trim())); }
     finally { if (valid()) results.setAttribute('aria-busy', 'false'); }
   };
@@ -193,7 +194,7 @@ function grafico(compras) { // price line over time; one point = nothing to draw
 }
 const rolar = (el, bloco = 'start') => el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: bloco }); // follow the user: never leave new content off screen
 document.addEventListener('toggle', (e) => { if (e.target.matches && e.target.matches('details.it') && e.target.open) rolar(e.target, 'nearest'); }, true); // opened card in "O que subiu"
-{ const t = document.createElement('button'); t.id = 'topo'; t.type = 'button'; t.hidden = true; t.className = 'btn'; t.setAttribute('aria-label', 'Voltar ao topo'); t.textContent = '↑ Topo'; document.querySelector('.top').insertBefore(t, document.querySelector('#nav')); // in the sticky header: never covers list buttons
+{ const t = document.createElement('button'); t.id = 'topo'; t.type = 'button'; t.hidden = true; t.className = 'btn'; t.setAttribute('aria-label', 'Voltar ao topo'); t.textContent = '↑ Topo'; document.querySelector('.topo').insertBefore(t, document.querySelector('#nav')); // in the sticky header: never covers list buttons
   t.onclick = () => window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   addEventListener('scroll', () => { t.hidden = scrollY < 700; }, { passive: true }); }
 function cotar(box, lista, msg, bt, cod) {
@@ -201,7 +202,7 @@ function cotar(box, lista, msg, bt, cod) {
   if (!state) { state = { message: msg, sent: new Set(), opened: new Set(), expanded: false }; quotationDrafts.set(String(cod),state); }
   if (!box.hidden) { box.hidden = true; state.expanded = false; return; }
   state.expanded = true; box.hidden = false; rolar(box,'nearest');
-  box.innerHTML = `<label>Mensagem (um fornecedor por vez, sem preços de outros)<textarea id="cmsg" rows="3">${esc(state.message)}</textarea></label><p class="cont" id="ccont" aria-live="polite"></p>` + lista.map((f,i) => `<div class="cot-l" data-i="${i}"><b class="fn">${selo(f.fornecedor)}${esc(f.fornecedor)}</b><span><a class="btn peq zap" target="_blank" rel="noopener" href="#">Abrir WhatsApp</a> <button type="button" class="btn peq ja">Já enviei</button></span></div>`).join('');
+  box.innerHTML = `<label class="campo">Mensagem (um fornecedor por vez, sem preços de outros)<textarea id="cmsg" rows="3">${esc(state.message)}</textarea></label><p class="cont" id="ccont" aria-live="polite"></p>` + lista.map((f,i) => `<div class="cot-l" data-i="${i}"><b class="fn">${selo(f.fornecedor)}${esc(f.fornecedor)}</b><span><a class="btn zap" target="_blank" rel="noopener" href="#">Abrir WhatsApp</a> <button type="button" class="btn ja">Já enviei</button></span></div>`).join('');
   box.querySelector('#cmsg').oninput = (ev) => { state.message = ev.target.value; };
   const count = () => { const n = lista.filter((f) => state.sent.has(String(f.forn.id))).length; box.querySelector('#ccont').textContent = `${n} de ${lista.length} enviados`; bt.textContent = `Pedir cotação a todos (${n}/${lista.length} enviados)`; }; count();
   box.querySelectorAll('.cot-l').forEach((line) => {
@@ -215,7 +216,7 @@ function cotar(box, lista, msg, bt, cod) {
 async function telaPrecos(cod, nome, topo = true) {
   if (!$('#dir')) telaBusca();
   rememberSearch(); const token = navigationToken(), alvo = $('#dir');
-  $('#main').classList.add('duas', 'produto-ativo', 'anim');
+  $('#main').classList.add('duas', 'produto-ativo');
   alvo.setAttribute('aria-busy', 'true');
   alvo.innerHTML = '<button type="button" class="btn" id="voltar">← Outro produto</button><h2>' + esc(nome) + '</h2><div class="meta">' + sk(3, 'alto') + '</div>';
   $('#voltar').onclick = telaBusca;
@@ -223,19 +224,19 @@ async function telaPrecos(cod, nome, topo = true) {
   document.querySelectorAll('.prod.sel').forEach((e) => e.classList.remove('sel')); const b = document.querySelector(`button[data-cod="${CSS.escape(cod)}"]`); if (b) b.closest('.prod').classList.add('sel');
   try {
     const [fs, hist, rels] = await Promise.all([forns(), historico(cod), relacoes(cod)]); if (!currentNavigation(token)) return; const ach = achaForn(fs), r = comparar(hist.filter((h) => ehForn(ach(h.cnpj_fornecedor, h.fornecedor))), rels, ach), outras = comparar(hist.filter((h) => !ehForn(ach(h.cnpj_fornecedor, h.fornecedor))), [], ach), msg = `Olá, tudo bem? Preciso de uma cotação de ${nome}. Qual o valor que está hoje?`;
-    const zap = (f) => { const l = f.forn && linkZap(f.forn.whatsapp, msg); return l ? `<a class="btn peq zap" href="${esc(l)}" target="_blank" rel="noopener">WhatsApp</a>` : (f.forn ? `<button type="button" class="btn peq" data-cad="${esc(f.forn.id)}">Sem WhatsApp: cadastrar</button>` : '<small class="meta">sem cadastro de fornecedor</small>'); };
-    const caixa = (f) => f.forn ? `<details class="cx"><summary>Unidades por caixa${f.emb > 1 ? ' (hoje ' + f.emb + ')' : ''}</summary><form class="cxf" data-f="${esc(f.forn.id)}" data-e="${f.emb}"><label>Quantas unidades vêm na caixa?<input name="emb" type="number" min="1" max="10000" step="1" inputmode="numeric" value="${f.emb > 1 ? f.emb : ''}" placeholder="vazio = vem solto"></label><button class="btn peq" type="submit">Salvar</button></form></details>` : '';
+    const zap = (f) => { const l = f.forn && linkZap(f.forn.whatsapp, msg); return l ? `<a class="btn zap" href="${esc(l)}" target="_blank" rel="noopener">WhatsApp</a>` : (f.forn ? `<button type="button" class="btn" data-cad="${esc(f.forn.id)}">Sem WhatsApp: cadastrar</button>` : '<small class="meta">sem cadastro de fornecedor</small>'); };
+    const caixa = (f) => f.forn ? `<details class="cx"><summary>Unidades por caixa${f.emb > 1 ? ' (hoje ' + f.emb + ')' : ''}</summary><form class="cxf" data-f="${esc(f.forn.id)}" data-e="${f.emb}"><label class="campo">Quantas unidades vêm na caixa?<input name="emb" type="number" min="1" max="10000" step="1" inputmode="numeric" value="${f.emb > 1 ? f.emb : ''}" placeholder="vazio = vem solto"></label><button class="btn" type="submit">Salvar</button></form></details>` : '';
     const pz = (f) => f.prazo != null ? `entrega em ${f.prazo} dias` : 'prazo não informado';
     const pedir = r.filter((f) => f.forn && linkZap(f.forn.whatsapp, ''));
-    alvo.querySelector('.meta').outerHTML = !r.length ? vazioBox('vazio', 'Nenhum fornecedor ligado a este produto e nenhuma compra registrada ainda.') : (pedir.length ? `<button type="button" class="btn" id="todos">Pedir cotação a todos (${pedir.length})</button><div id="cot" hidden></div>` : '') + r.map((f, k) => {
+    alvo.querySelector('.meta').outerHTML = !r.length ? vazioBox('vazio', 'Nenhum fornecedor ligado a este produto e nenhuma compra registrada ainda.') : (pedir.length ? `<button type="button" class="btn principal" id="todos">Pedir cotação a todos (${pedir.length})</button><div id="cot" class="cartao" hidden></div>` : '') + r.map((f, k) => {
       const v = f.variacao, seta = v == null ? '<small>1ª compra</small>' : Math.abs(v) < 0.0005 ? '<small>sem mudança</small>' : v > 0 ? `<span class="sobe">▲ subiu ${(v * 100).toFixed(1).replace('.', ',')}%</span>` : `<span class="desce">▼ baixou ${(-v * 100).toFixed(1).replace('.', ',')}%</span>`;
-      if (!f.ultimo) return `<div class="forn sem" style="--i:${k}"><div class="forn-cab"><b class="fn">${selo(f.fornecedor)}${esc(f.fornecedor)}</b><span class="preco sempreco">sem preço ainda</span></div><small>${pz(f)}</small><div class="linha"><small>Nunca compramos deste fornecedor.</small>${zap(f)}</div></div>`;
+      if (!f.ultimo) return `<div class="forn sem"><div class="forn-cab"><b class="fn">${selo(f.fornecedor)}${esc(f.fornecedor)}</b><span class="preco sempreco">sem preço ainda</span></div><small>${pz(f)}</small><div class="linha"><small>Nunca compramos deste fornecedor.</small>${zap(f)}</div></div>`;
       const cx = f.emb > 1 ? ` · ${brl(f.ultimo.preco)} a caixa de ${f.emb}` : '';
-      const eh = k === 0 && !f.suspeito; return `<div class="forn ${eh ? 'menor' : ''} ${f.suspeito ? 'susp' : ''}" style="--i:${k}"><div class="forn-cab"><b class="fn">${selo(f.fornecedor)}${esc(f.fornecedor)}</b><span class="preco">${brl(f.porUn)} / ${esc(f.unidade)}</span></div>
-        <small>${f.suspeito ? '<span class="chip-conf">confira a unidade · pode ser caixa</span> ' : ''}${eh ? '✔ menor preço por unidade · ' : ''}${fdata(f.ultimo.data)}${f.ultimo.nf ? ' · NF ' + esc(f.ultimo.nf) : ''}${cx} · ${pz(f)}</small><div class="linha">${seta}${zap(f)}</div>${grafico(f.compras)}${caixa(f)}</div>`; }).join('') + '<p class="meta">Preço da última nota de cada fornecedor. Compare só a mesma unidade.</p>' + (outras.length ? `<details class="outras"><summary>Outras entradas (clientes/devoluções?) · ${outras.length}</summary><p class="meta">Quem não é fornecedor da planilha nem foi marcado. Fica fora da comparação. Se for fornecedor de verdade, promova.</p>${outras.map((o) => `<div class="forn sem"><div class="forn-cab"><b class="fn">${selo(o.fornecedor)}${esc(o.fornecedor)}</b><span class="preco">${brl(o.ultimo.preco)} / ${esc(o.unidade)}</span></div><small>${fdata(o.ultimo.data)}${o.ultimo.nf ? ' · NF ' + esc(o.ultimo.nf) : ''}</small>${o.forn ? `<div class="linha"><span></span><button type="button" class="btn peq" data-prom="${esc(o.forn.id)}">É fornecedor: promover</button></div>` : ''}</div>`).join('')}</details>` : '');
+      const eh = k === 0 && !f.suspeito; return `<div class="forn ${eh ? 'menor' : ''} ${f.suspeito ? 'susp' : ''}"><div class="forn-cab"><b class="fn">${selo(f.fornecedor)}${esc(f.fornecedor)}</b><span class="preco">${brl(f.porUn)} / ${esc(f.unidade)}</span></div>
+        <small>${f.suspeito ? '<span class="chip-conf">confira a unidade · pode ser caixa</span> ' : ''}${eh ? '<span class="chip-ok">✔ menor preço por unidade</span> ' : ''}${fdata(f.ultimo.data)}${f.ultimo.nf ? ' · NF ' + esc(f.ultimo.nf) : ''}${cx} · ${pz(f)}</small><div class="linha">${seta}${zap(f)}</div>${grafico(f.compras)}${caixa(f)}</div>`; }).join('') + '<p class="meta">Preço da última nota de cada fornecedor. Compare só a mesma unidade.</p>' + (outras.length ? `<details class="outras"><summary>Outras entradas (clientes/devoluções?) · ${outras.length}</summary><p class="meta">Quem não é fornecedor da planilha nem foi marcado. Fica fora da comparação. Se for fornecedor de verdade, promova.</p>${outras.map((o) => `<div class="forn sem"><div class="forn-cab"><b class="fn">${selo(o.fornecedor)}${esc(o.fornecedor)}</b><span class="preco">${brl(o.ultimo.preco)} / ${esc(o.unidade)}</span></div><small>${fdata(o.ultimo.data)}${o.ultimo.nf ? ' · NF ' + esc(o.ultimo.nf) : ''}</small>${o.forn ? `<div class="linha"><span></span><button type="button" class="btn" data-prom="${esc(o.forn.id)}">É fornecedor: promover</button></div>` : ''}</div>`).join('')}</details>` : '');
     alvo.querySelectorAll('button[data-cad]').forEach((b) => { b.onclick = () => telaForn({ id: b.dataset.cad, origem: { cod, nome } }); }); // opens Fornecedores filtered on this supplier, WhatsApp field focused
     alvo.querySelectorAll('button[data-prom]').forEach((b) => { b.onclick = () => promover(b.dataset.prom, () => { if (currentNavigation(token)) telaPrecos(cod, nome, false); }); });
-    if (PEND) { const p = PEND; PEND = null; alvo.querySelector('h2').insertAdjacentHTML('afterend', `<p class="desf" role="status">${esc(p.t)} <button type="button" class="btn peq">Desfazer</button></p>`); alvo.querySelector('.desf button').onclick = async () => { try { await p.fn(); if (!currentNavigation(token)) return; toast('Desfeito.'); telaPrecos(cod, nome, false); } catch (e) { if (!currentNavigation(token) || e.stale) return; toast(e.message); } }; }
+    if (PEND) { const p = PEND; PEND = null; alvo.querySelector('h2').insertAdjacentHTML('afterend', `<p class="desf aviso ok" role="status">${esc(p.t)} <button type="button" class="btn">Desfazer</button></p>`); alvo.querySelector('.desf button').onclick = async () => { try { await p.fn(); if (!currentNavigation(token)) return; toast('Desfeito.'); telaPrecos(cod, nome, false); } catch (e) { if (!currentNavigation(token) || e.stale) return; toast(e.message); } }; }
     alvo.querySelectorAll('.cxf').forEach((fm) => { fm.onsubmit = async (ev) => { ev.preventDefault(); const fid = fm.dataset.f, antes = Number(fm.dataset.e) > 1 ? Number(fm.dataset.e) : null, nv = fm.emb.value === '' ? null : Number(fm.emb.value), nm = (r.find((x) => x.forn && String(x.forn.id) === fid) || {}).fornecedor;
       if (nv !== null && (!Number.isInteger(nv) || nv < 1)) return toast('Use um número inteiro, 1 ou mais.');
       if (!confirm(nv ? `Gravar "${nv} unidades por caixa" para ${nm} neste produto? A comparação de preço vai usar o preço por unidade.` : `Tirar a caixa de ${nm} neste produto? O preço volta a valer por unidade comprada.`)) return;
@@ -250,7 +251,7 @@ let FT = 'forn';
 async function telaForn(context = '') {
   rememberSearch(); const token = navigationToken(), origin = typeof context === 'object' ? context.origem : null, supplierId = typeof context === 'object' ? String(context.id) : null;
   clearTimeout(searchTimer); searchController?.abort(); $('#sair').hidden = DEMO; abas('forn'); $('#main').onclick = null; $('#main').classList.remove('duas', 'produto-ativo', 'anim');
-  $('#main').innerHTML = `${origin ? '<button class="btn" type="button" id="return-product">Voltar sem salvar</button>' : ''}<label>Fornecedor<input type="search" id="qf" placeholder="nome do fornecedor" autocomplete="off"></label><div class="barra" id="ft"></div><p class="meta" id="cont">Carregando…</p><div id="lista" aria-busy="true">${sk(4, 'alto')}</div>`;
+  $('#main').innerHTML = `${origin ? '<button class="btn" type="button" id="return-product">Voltar sem salvar</button>' : ''}<label class="campo">Fornecedor<input type="search" id="qf" placeholder="nome do fornecedor" autocomplete="off"></label><div class="barra" id="ft"></div><p class="meta" id="cont">Carregando…</p><div id="lista" aria-busy="true">${sk(4, 'alto')}</div>`;
   const back = () => { telaBusca(); telaPrecos(origin.cod, origin.nome); };
   if (origin) $('#return-product').onclick = back;
   let fs; try { fs = await forns(); if (!currentNavigation(token)) return; }
@@ -266,7 +267,7 @@ async function telaForn(context = '') {
     $('#ft').innerHTML = [['forn', `Fornecedores (${nF})`], ['outras', `Outras entradas (${fs.length - nF})`], ['todos', 'Todos']].map(([v,t]) => `<button class="chip" type="button" data-ft="${v}" aria-pressed="${FT === v}">${t}</button>`).join('');
     const v = norm($('#qf').value), vis = fs.filter((f) => (FT === 'todos' || (FT === 'forn') === ehForn(f)) && (!v || norm(f.nome).includes(v))).slice(0,60);
     $('#cont').textContent = `${fs.filter((f) => linkZap(f.whatsapp, '')).length} de ${fs.length} fornecedores com WhatsApp` + (vis.length === 60 ? ' · mostrando 60, use a busca' : '');
-    $('#lista').innerHTML = vis.map((f) => { const draft = supplierDrafts.get(String(f.id)) || { whatsapp: f.whatsapp || '', prazo: f.prazo_dias ?? '' }; return `<form class="forn linhaf" data-id="${esc(f.id)}"><b class="fn">${selo(f.nome)}${esc(f.nome)}</b><label>WhatsApp<input name="whatsapp" inputmode="tel" value="${esc(draft.whatsapp)}" placeholder="(11) 98888-7777"></label><label>Prazo (dias)<input name="prazo" type="number" min="0" max="365" value="${esc(draft.prazo)}"></label><button class="btn" type="submit">Salvar</button>${origin && String(f.id) === supplierId ? '<button class="btn" type="submit" name="return" value="yes">Salvar e voltar ao produto</button>' : ''}${f.e_fornecedor === true && !f.ligado ? `<button class="btn" type="button" data-desm="${esc(f.id)}">Voltar para outras entradas</button>` : ''}${ehForn(f) ? '' : `<button class="btn" type="button" data-prom="${esc(f.id)}">É fornecedor: promover</button>`}<p class="form-status" role="status"></p></form>`; }).join('') || vazioBox('vazio', 'Nenhum fornecedor encontrado. Limpe ou ajuste o filtro.');
+    $('#lista').innerHTML = vis.map((f) => { const draft = supplierDrafts.get(String(f.id)) || { whatsapp: f.whatsapp || '', prazo: f.prazo_dias ?? '' }; return `<form class="forn linhaf" data-id="${esc(f.id)}"><b class="fn">${selo(f.nome)}${esc(f.nome)}</b><label class="campo">WhatsApp<input name="whatsapp" inputmode="tel" value="${esc(draft.whatsapp)}" placeholder="(11) 98888-7777"></label><label class="campo">Prazo (dias)<input name="prazo" type="number" min="0" max="365" value="${esc(draft.prazo)}"></label><button class="btn" type="submit">Salvar</button>${origin && String(f.id) === supplierId ? '<button class="btn" type="submit" name="return" value="yes">Salvar e voltar ao produto</button>' : ''}${f.e_fornecedor === true && !f.ligado ? `<button class="btn" type="button" data-desm="${esc(f.id)}">Voltar para outras entradas</button>` : ''}${ehForn(f) ? '' : `<button class="btn" type="button" data-prom="${esc(f.id)}">É fornecedor: promover</button>`}<p class="form-status" role="status"></p></form>`; }).join('') || vazioBox('vazio', 'Nenhum fornecedor encontrado. Limpe ou ajuste o filtro.');
     if (focusedId && field) { const input = $(`#lista form[data-id="${CSS.escape(focusedId)}"] [name="${field}"]`); input?.focus({ preventScroll: true }); if (typeof start === 'number' && input?.type !== 'number') input.setSelectionRange(start,start); }
   };
   $('#qf').oninput = draw; $('#ft').onclick = (ev) => { const b = ev.target.closest('[data-ft]'); if (b) { FT = b.dataset.ft; draw(); $('#ft').querySelector(`[data-ft="${FT}"]`)?.focus(); } };
@@ -277,14 +278,14 @@ async function telaForn(context = '') {
   };
   draw(); (supplierId && $(`#lista form[data-id="${CSS.escape(supplierId)}"] input[name="whatsapp"]`) || $('#qf')).focus();
   $('#lista').onsubmit = async (ev) => {
-    ev.preventDefault(); const fm = ev.target, f = fs.find((x) => String(x.id) === fm.dataset.id), returnAfter = ev.submitter?.name === 'return', buttons = fm.querySelectorAll('button'); capture();
+    ev.preventDefault(); const fm = ev.target, f = fs.find((x) => String(x.id) === fm.dataset.id), returnAfter = ev.submitter?.name === 'return', buttons = fm.querySelectorAll('button'), situacao = (t, erro) => { const s = fm.querySelector('.form-status'); s.className = 'form-status aviso ' + (erro ? 'erro' : 'ok'); s.setAttribute('role', erro ? 'alert' : 'status'); s.textContent = t; }; capture();
     const submitted = { whatsapp: fm.whatsapp.value, prazo: fm.prazo.value }, c = { whatsapp: submitted.whatsapp.trim() || null }; if (submitted.prazo !== '') c.prazo_dias = Number(submitted.prazo);
     buttons.forEach((b) => b.disabled = true); fm.setAttribute('aria-busy','true');
     try { await salvarForn(f.id,c); if (token.session !== sessionGeneration) return; Object.assign(f,c);
       if (!currentNavigation(token)) return;
-      fm.classList.add('salvo'); fm.querySelector('.form-status').textContent = 'Salvo.'; toast('Salvo.');
+      fm.classList.add('salvo'); situacao('Salvo.'); toast('Salvo.');
       if (returnAfter && fm.whatsapp.value === submitted.whatsapp && fm.prazo.value === submitted.prazo) { supplierDrafts.delete(String(f.id)); back(); }
-    } catch(e) { if (currentNavigation(token) && !e.stale) { fm.querySelector('.form-status').textContent = e.message; fm.querySelector('.form-status').setAttribute('role','alert'); } }
+    } catch(e) { if (currentNavigation(token) && !e.stale) situacao(e.message, true); }
     finally { buttons.forEach((b) => b.disabled = false); fm.setAttribute('aria-busy','false'); if (fm.isConnected && currentNavigation(token)) (ev.submitter || fm.querySelector('button')).focus({ preventScroll: true }); }
   };
 }
@@ -315,8 +316,8 @@ async function telaSubiu(animar = true) {
     let n = 0; const linha = (x, aviso) => { const l = zapDe(fs, x.chave, x.fornecedor, `Olá, tudo bem? Preciso de uma cotação de ${nome(x)}. Qual o valor que está hoje?`);
       return `<details class="it g-${aviso ? 'conf' : faixa(x.variacao)}" style="--i:${n++}"><summary><span class="prod-txt"><b>${esc(nome(x))}</b><small>${esc(x.fornecedor)} · comprado ${ha(x.data)}</small></span><span class="de-para">${brl(x.antes)} → <b>${brl(x.agora)}</b> / ${esc(x.unidade)}</span>
         <span class="chip-f ${aviso ? 'conf' : faixa(x.variacao)}">${aviso === 'outra' ? 'outra entrada' : aviso ? 'confira a unidade' : '▲ ' + pc(x.variacao)}</span></summary>
-        <div class="acoes"><button type="button" class="btn peq" data-ver="${esc(x.codigo)}" data-nome="${esc(nome(x))}">Ver histórico do produto</button>${l ? `<a class="btn peq zap" href="${esc(l)}" target="_blank" rel="noopener">Pedir cotação</a>` : ''}
-        ${aviso === 'outra' && ach(x.chave, x.fornecedor) ? `<button type="button" class="btn peq" data-prom="${esc(ach(x.chave, x.fornecedor).id)}">É fornecedor: promover</button>` : `<button type="button" class="btn peq" data-ocultar="${esc(x.chave)}">Não é revenda: esconder este fornecedor</button>`}</div></details>`; };
+        <div class="acoes"><button type="button" class="btn" data-ver="${esc(x.codigo)}" data-nome="${esc(nome(x))}">Ver histórico do produto</button>${l ? `<a class="btn zap" href="${esc(l)}" target="_blank" rel="noopener">Pedir cotação</a>` : ''}
+        ${aviso === 'outra' && ach(x.chave, x.fornecedor) ? `<button type="button" class="btn" data-prom="${esc(ach(x.chave, x.fornecedor).id)}">É fornecedor: promover</button>` : `<button type="button" class="btn" data-ocultar="${esc(x.chave)}">Não é revenda: esconder este fornecedor</button>`}</div></details>`; };
     let h = '';
     if (SUBIU.modo === 'prod') h = r.map((x) => linha(x)).join('');
     else { const g = new Map(); r.forEach((x) => { if (!g.has(x.chave)) g.set(x.chave, []); g.get(x.chave).push(x); });
@@ -324,7 +325,7 @@ async function telaSubiu(animar = true) {
     if (conf.length) h += `<details class="grupo conf"><summary>${conf.length} preço(s) para conferir a unidade</summary><p class="meta">O preço mudou mais de 100%. Quase sempre é compra em unidade diferente (caixa e peça), não aumento de verdade.</p>${conf.map((x) => linha(x, true)).join('')}</details>`;
     if (outrasL.length) h += `<details class="grupo conf"><summary>${outrasL.length} alta(s) em outras entradas (clientes/devoluções?)</summary><p class="meta">Quem não é fornecedor da planilha nem foi marcado. Fica fora da lista acima.</p>${outrasL.map((x) => linha(x, 'outra')).join('')}</details>`;
     if (oc.size) h += `<p class="meta">${oc.size} fornecedor(es) escondido(s) neste aparelho. <button type="button" class="link" id="desfazer">Mostrar de novo</button></p>`;
-    $('#lista').innerHTML = h; if (PEND) { const p = PEND; PEND = null; $('#lista').insertAdjacentHTML('afterbegin', `<p class="desf" role="status">${esc(p.t)} <button type="button" class="btn peq" id="undo">Desfazer</button></p>`); $('#undo').onclick = async () => { try { await p.fn(); toast('Desfeito.'); telaSubiu(false); } catch (e) { toast(e.message); } }; }
+    $('#lista').innerHTML = h; if (PEND) { const p = PEND; PEND = null; $('#lista').insertAdjacentHTML('afterbegin', `<p class="desf aviso ok" role="status">${esc(p.t)} <button type="button" class="btn" id="undo">Desfazer</button></p>`); $('#undo').onclick = async () => { try { await p.fn(); toast('Desfeito.'); telaSubiu(false); } catch (e) { toast(e.message); } }; }
     $('#lista').onclick = (ev) => { const t = ev.target;
       const v = t.closest('button[data-ver]'); if (v) { telaBusca(); return telaPrecos(v.dataset.ver, v.dataset.nome); }
       const pr = t.closest('button[data-prom]'); if (pr) return promover(pr.dataset.prom, () => telaSubiu(false));
@@ -347,14 +348,14 @@ async function telaHora() {
   const l0 = linhas[0], idade = Math.floor((Date.now() - new Date(l0.estoque_data + 'T12:00:00')) / 864e5), mes = (d) => d.slice(5, 7) + '/' + d.slice(0, 4);
   const linha = (l) => `<div class="prod hora"><div class="prod-txt"><b>${esc(l.descricao)}</b><small>${esc(l.codigo_interno)} · vende ${qtd(l.media)} ${esc(l.unidade)} por mês · ${l.estoque < 0 && !(l.estoque + l.reserva < 0) ? `faltam ${qtd(-l.estoque)} para o que já está reservado` : `livre em ${fdata(l.estoque_data).slice(0, 5)}: ${qtd(l.estoque)}`} · ${l.ultima_compra ? 'última compra ' + ha(l.ultima_compra) : 'sem compra registrada de fornecedor'}</small></div>
     <span class="chip-f ${l.motivo ? 'conf' : l.dias < 3 ? 'alta' : l.dias <= 7 ? 'media' : 'leve'}">${l.motivo === 'negativo' ? 'conferir' : l.estoque < 0 ? 'faltando' : l.estoque === 0 ? 'acabou' : l.dias < 1 ? 'deve ter acabado' : Math.floor(l.dias) + (l.dias < 2 ? ' dia' : ' dias')}</span>
-    <span class="sug">${l.motivo ? MOTIVO[l.motivo] : `comprar ${qtd(l.sugestao)} ${esc(l.unidade)}`}</span><button type="button" class="btn peq" data-ver="${esc(l.codigo_interno)}" data-nome="${esc(l.descricao)}">Ver preços</button></div>`;
+    <span class="sug">${l.motivo ? MOTIVO[l.motivo] : `comprar ${qtd(l.sugestao)} ${esc(l.unidade)}`}</span><button type="button" class="btn" data-ver="${esc(l.codigo_interno)}" data-nome="${esc(l.descricao)}">Ver preços</button></div>`;
   const draw = () => {
     const { comprar, conferir } = horaDeComprar(linhas, new Date().toLocaleDateString('sv'), HORA.limite);
-    $('#hora').innerHTML = `<p class="${idade > 3 ? 'aviso' : 'meta'}">Estoque de <b>${fdata(l0.estoque_data)}</b> (${ha(l0.estoque_data)}). Os dias que faltam são uma estimativa: descontam o que costuma vender desde essa data.${idade > 3 ? ' Está antigo: confira na loja antes de comprar.' : ''}</p>
+    $('#hora').innerHTML = `<p class="${idade > 3 ? 'aviso atencao' : 'meta'}">Estoque de <b>${fdata(l0.estoque_data)}</b> (${ha(l0.estoque_data)}). Os dias que faltam são uma estimativa: descontam o que costuma vender desde essa data.${idade > 3 ? ' Está antigo: confira na loja antes de comprar.' : ''}</p>
       <div class="barra"><span>Acaba em até</span>${[7, 15, 30].map((d) => `<button type="button" class="chip" data-lim="${d}" aria-pressed="${d === HORA.limite}">${d} dias</button>`).join('')}</div>
       <p class="meta" role="status">${comprar.length} para comprar · ${conferir.length} para conferir. Primeiro os que mais vendem em reais.</p>
-      ${comprar.map(linha).join('') || vazioBox('ok', 'Nada para comprar nesse prazo.')}
-      ${conferir.length ? `<details class="grupo conf"><summary>${conferir.length} para conferir antes de comprar</summary>${conferir.map(linha).join('')}</details>` : ''}
+      ${comprar.length ? `<div class="lista">${comprar.map(linha).join('')}</div>` : vazioBox('ok', 'Nada para comprar nesse prazo.')}
+      ${conferir.length ? `<details class="grupo conf"><summary>${conferir.length} para conferir antes de comprar</summary><div class="lista">${conferir.map(linha).join('')}</div></details>` : ''}
       <p class="meta">Média do que foi faturado de ${mes(l0.vendas_de)} a ${mes(l0.vendas_ate)}. "Livre" já desconta o que está reservado para clientes. A quantidade é para durar 30 dias. Só entram produtos vendidos em pelo menos 2 dos 3 meses.</p>`;
   };
   draw(); scrollTo(0, HORA.scroll);
@@ -367,7 +368,7 @@ async function iniciar(email = '') {
   const generation = sessionGeneration;
   if (DEMO) { forns().catch(() => {}); return telaBusca(); }
   if (!sess) return telaLogin();
-  try { const access = await temAcesso(); assertSession(generation); if (!access) { guardar(null); return telaLogin('Este login não tem acesso a Compras.', email); } } catch (e) { if (!e.stale) return telaLogin(e.message, email); return; }
+  try { const access = await temAcesso(); assertSession(generation); if (!access) { guardar(null); return telaLogin('Este login não tem acesso a Compras.', email); } } catch (e) { if (e.stale) return; if (!sess) return telaLogin(e.message, email); $('#sair').hidden = false; return persistentError($('#main'), e, () => iniciar(email)); }
   forns().catch(() => {}); // preload while the user types the search
   telaBusca(); // landing = Produtos; telaSubiu kept but no tab (user decision 17/12: report, not a task)
 }
@@ -382,4 +383,4 @@ addEventListener('pageshow', (e) => { if (e.persisted) mudouDono(); }); // Forwa
 if (!DEMO && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 iniciar();
 
-if ('ResizeObserver' in window) { const header = document.querySelector('.top'); const measure = () => document.documentElement.style.setProperty('--header-height', header.getBoundingClientRect().height + 'px'); new ResizeObserver(measure).observe(header); measure(); }
+if ('ResizeObserver' in window) { const header = document.querySelector('.topo'); const measure = () => document.documentElement.style.setProperty('--header-height', header.getBoundingClientRect().height + 'px'); new ResizeObserver(measure).observe(header); measure(); }
