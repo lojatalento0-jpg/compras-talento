@@ -4,10 +4,11 @@ export function resumo(linhas) {
   for (const l of linhas) {
     const k = l.cnpj_fornecedor + '|' + l.unidade;
     if (!por.has(k)) por.set(k, { chave: l.cnpj_fornecedor, fornecedor: l.fornecedor, unidade: l.unidade, compras: [] });
-    por.get(k).compras.push({ data: l.data, nf: l.nf, preco: Number(l.preco) });
+    por.get(k).compras.push({ data: l.data, nf: l.nf, preco: Number(l.preco), qtd: Number(l.qtd) });
   }
   return [...por.values()].map((f) => {
     f.compras.sort((a, b) => String(a.data).localeCompare(String(b.data)) || String(a.nf ?? '').localeCompare(String(b.nf ?? '')));
+    f.compras = f.compras.filter((c, i, a) => !(a[i + 1] && c.preco === a[i + 1].preco && c.qtd === a[i + 1].qtd && Date.parse(a[i + 1].data) - Date.parse(c.data) <= 10 * 864e5)); // note undone and entered again: only the last one counts
     const u = f.compras.at(-1), p = f.compras.at(-2);
     return { ...f, ultimo: u, variacao: p ? (u.preco - p.preco) / p.preco : null };
   }).sort((a, b) => a.ultimo.preco - b.ultimo.preco);
@@ -16,7 +17,7 @@ export function resumo(linhas) {
 // Brazilian number -> wa.me link; null when it can't be a phone. shortcut: assumes BR numbers only.
 export function linkZap(fone, texto) {
   let d = String(fone || '').replace(/\D/g, '');
-  if (d.length < 10) return null;
+  if (!/^(55)?[1-9]{2}\d{8,9}$/.test(d)) return null; // one number, with area code
   if (!(d.startsWith('55') && d.length >= 12)) d = '55' + d;
   return 'https://wa.me/' + d + '?text=' + encodeURIComponent(texto);
 }
@@ -45,6 +46,9 @@ export function comparar(hist, rels, acha) {
   const med = (a) => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
   com.forEach((c, i) => { const o = com.filter((_, j) => j !== i).map((x) => x.porUn); c.suspeito = o.length >= 2 && c.porUn > 2.5 * med(o); }); // >2.5x the others' median: probably a box price saved as unit
   com.sort((a, b) => (a.suspeito - b.suspeito) || a.porUn - b.porUn);
+  // "lowest price" badge: needs another supplier in the same unit, and a price at most 180 days older than the newest one
+  const top = com[0], quem = (c) => (c.forn ? String(c.forn.id) : c.chave);
+  if (top && !top.suspeito && com.some((c) => c.unidade === top.unidade && quem(c) !== quem(top)) && Math.max(...com.map((c) => Date.parse(c.ultimo.data))) - Date.parse(top.ultimo.data) < 180 * 864e5) top.menor = true;
   const vistos = new Set(com.filter((c) => c.forn).map((c) => String(c.forn.id)));
   const sem = rels.filter((r) => !vistos.has(String(r.fornecedor_id))).map((r) => ({ forn: acha(null, null, r.fornecedor_id) || null, prazo: r.prazo_dias ?? null })).filter((s) => s.forn)
     .map((s) => ({ ...s, fornecedor: s.forn.nome, ultimo: null, prazo: s.prazo ?? s.forn.prazo_dias ?? null }));

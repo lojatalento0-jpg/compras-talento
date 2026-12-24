@@ -1,4 +1,4 @@
-import { linkZap, subiram, comparar, horaDeComprar } from './precos.js?v=10';
+import { linkZap, subiram, comparar, horaDeComprar } from './precos.js?v=11';
 const CFG = window.TALENTO_CFG, DEMO = !!CFG.demo, $ = (s) => document.querySelector(s), SK = 'compras-sessao', SUB = 'Preço por fornecedor'; // own session key: separate from the Conferência app
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.'); // 1.234,56
@@ -23,13 +23,13 @@ async function readRequest(url, opt = {}, consume = (response) => response) {
   const controller = new AbortController(), abort = () => controller.abort(), timer = setTimeout(abort, 20000);
   opt.signal?.addEventListener('abort', abort, { once: true }); if (opt.signal?.aborted) abort();
   try { return await consume(await fetch(url, { ...opt, signal: controller.signal })); }
-  catch (e) { if (e.name === 'AbortError' && !opt.signal?.aborted) throw new Error('A consulta demorou demais. Confira a internet e tente de novo.'); rede(e); }
+  catch (e) { if (e.name === 'AbortError' && !opt.signal?.aborted) throw new Error('O servidor demorou demais. Confira a internet e tente de novo.'); rede(e); }
   finally { clearTimeout(timer); opt.signal?.removeEventListener('abort', abort); }
 }
 async function auth(grant, body, generation = sessionGeneration) {
   const { response: r, next } = await readRequest(CFG.supabaseUrl + '/auth/v1/token?grant_type=' + grant, { method: 'POST', headers: { apikey: CFG.anonKey, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, async (response) => ({ response, next: response.ok ? await response.json() : null }));
   assertSession(generation);
-  if (!r.ok) throw Object.assign(new Error(grant === 'password' ? 'Login não aceito.' : r.status >= 500 ? 'Não foi possível renovar a sessão agora. Tente de novo.' : 'Sessão expirada. Entre de novo.'), { invalidSession: grant === 'refresh_token' && [400,401,403].includes(r.status) });
+  if (!r.ok) throw Object.assign(new Error(grant === 'password' ? (r.status >= 500 ? 'Servidor fora do ar agora. Tente de novo em alguns minutos.' : r.status === 429 ? 'Muitas tentativas. Espere um pouco.' : 'Login não aceito.') : r.status >= 500 ? 'Não foi possível renovar a sessão agora. Tente de novo.' : 'Sessão expirada. Entre de novo.'), { invalidSession: grant === 'refresh_token' && [400,401,403].includes(r.status) });
   assertSession(generation); if (grant === 'refresh_token' && outraSessao(body.refresh_token)) return; guardar(next);
 }
 function refreshSession(generation, token) {
@@ -40,17 +40,16 @@ function refreshSession(generation, token) {
   return refreshFlight;
 }
 async function rest(path, opt = {}, retry = true, generation = sessionGeneration) {
-  assertSession(generation); const token = sess?.access_token;
+  assertSession(generation); if (sess) outraSessao(sess.refresh_token); const token = sess?.access_token; // another tab may hold a newer session
   const headers = { apikey: CFG.anonKey, Authorization: 'Bearer ' + (token || CFG.anonKey), 'Content-Type': 'application/json', ...(opt.headers || {}) };
-  const read = !opt.method || opt.method === 'GET' || path.includes('/rpc/buscar_produto_rapido');
   const url = CFG.supabaseUrl + path, options = { ...opt, headers };
-  const result = read ? await readRequest(url, options, async (response) => ({ response, text: response.ok ? await response.text() : null })) : { response: await fetch(url, options).catch(rede) };
+  const result = await readRequest(url, options, async (response) => ({ response, text: response.ok ? await response.text() : null })); // saves time out too
   const r = result.response; assertSession(generation);
   if (r.status === 401 && sess && retry) { if (sess.access_token === token) await refreshSession(generation, sess.refresh_token); assertSession(generation); return rest(path, opt, false, generation); }
   if (!r.ok) throw Object.assign(new Error('O servidor respondeu com erro ' + r.status + '. Tente de novo em alguns minutos.'), { status: r.status });
-  const t = read ? result.text : await r.text(); assertSession(generation); return t ? JSON.parse(t) : null;
+  const t = result.text; assertSession(generation); return t ? JSON.parse(t) : null;
 }
-const buscar = (q, signal) => DEMO ? D.buscar(q) : rest('/rest/v1/rpc/buscar_produto_rapido', { method: 'POST', signal, body: JSON.stringify({ q, limite: 20 }) });
+const buscar = (q, signal) => DEMO ? D.buscar(q) : rest('/rest/v1/rpc/buscar_produto_rapido', { method: 'POST', signal, body: JSON.stringify({ q, limite: 21 }) });
 const memo = (m, k, f) => {
   if (m.has(k)) return m.get(k);
   const generation = sessionGeneration;
@@ -58,6 +57,8 @@ const memo = (m, k, f) => {
   m.set(k, pending); return pending;
 };
 const HIST = new Map(), REL = new Map(), REL_WRITES = new Map();
+let lidoEm = Date.now(); // screens read again when what is in memory is over 10 minutes old
+function renovar() { if (Date.now() - lidoEm < 6e5) return; lidoEm = Date.now(); FORN = null; HORA_L = null; HIST.clear(); REL.clear(); }
 const historico = (cod) => memo(HIST, cod, async () => DEMO ? D.historico(cod) : rest('/rest/v1/precos_historico?codigo_interno=eq.' + encodeURIComponent(cod) + '&select=*'));
 async function todas() { // whole history, paged: the server caps one answer at 1000 rows
   if (DEMO) return D.todas();
@@ -108,7 +109,7 @@ async function promover(id, depois) { // one click: mark as real supplier; "Desf
     const antes = f.e_fornecedor ?? null;
     await salvarForn(f.id, { e_fornecedor: true }); assertSession(token.session); f.e_fornecedor = true; if (!currentNavigation(token)) return;
     PEND = { t: `${f.nome} agora é fornecedor.`, fn: async () => { await salvarForn(f.id, { e_fornecedor: antes }); assertSession(token.session); f.e_fornecedor = antes; } }; depois();
-  } catch (e) { if (currentNavigation(token) && !e.stale) toast(/400/.test(e.message) ? 'Falta aplicar a migração e_fornecedor no banco.' : e.message); }
+  } catch (e) { if (!e.stale && token.session === sessionGeneration) toast(/400/.test(e.message) ? 'Falta aplicar a migração e_fornecedor no banco.' : 'Não salvou. ' + e.message); }
 }
 function salvarEmb(cod, fid, v) {
   const generation = sessionGeneration, previous = REL_WRITES.get(cod);
@@ -177,7 +178,7 @@ function telaBusca() {
     results.setAttribute('aria-busy', 'true'); results.innerHTML = sk(2);
     const valid = () => my === seq && owner === sessionGeneration && q.isConnected && !controller.signal.aborted;
     try { const r = await buscar(value, controller.signal); if (!valid()) return;
-      results.innerHTML = !r.length ? vazioBox('vazio', 'Nada encontrado. Tente outras palavras ou o código.') : r.map((p) => `<div class="prod"><div class="prod-txt"><b>${esc(p.descricao)}</b><small>${esc(p.codigo_interno)}${p.marca ? ' · ' + esc(p.marca) : ''}</small></div><button type="button" class="btn" data-cod="${esc(p.codigo_interno)}" data-nome="${esc(p.descricao)}">Ver preços</button></div>`).join(''); rememberSearch();
+      results.innerHTML = !r.length ? vazioBox('vazio', 'Nada encontrado. Tente outras palavras ou o código.') : r.slice(0, 20).map((p) => `<div class="prod"><div class="prod-txt"><b>${esc(p.descricao)}</b><small>${esc(p.codigo_interno)}${p.marca ? ' · ' + esc(p.marca) : ''}</small></div><button type="button" class="btn" data-cod="${esc(p.codigo_interno)}" data-nome="${esc(p.descricao)}">Ver preços</button></div>`).join('') + (r.length > 20 ? '<p class="meta">Mostrando 20. Escreva mais uma palavra para achar os outros.</p>' : ''); rememberSearch();
     } catch (e) { if (valid() && !e.stale) persistentError(results, e, () => run(++seq, q.value.trim())); }
     finally { if (valid()) results.setAttribute('aria-busy', 'false'); }
   };
@@ -214,6 +215,7 @@ function cotar(box, lista, msg, bt, cod) {
 }
 
 async function telaPrecos(cod, nome, topo = true) {
+  renovar();
   if (!$('#dir')) telaBusca();
   rememberSearch(); const token = navigationToken(), alvo = $('#dir');
   $('#main').classList.add('duas', 'produto-ativo');
@@ -228,19 +230,19 @@ async function telaPrecos(cod, nome, topo = true) {
     const caixa = (f) => f.forn ? `<details class="cx"><summary>Unidades por caixa${f.emb > 1 ? ' (hoje ' + f.emb + ')' : ''}</summary><form class="cxf" data-f="${esc(f.forn.id)}" data-e="${f.emb}"><label class="campo">Quantas unidades vêm na caixa?<input name="emb" type="number" min="1" max="10000" step="1" inputmode="numeric" value="${f.emb > 1 ? f.emb : ''}" placeholder="vazio = vem solto"></label><button class="btn" type="submit">Salvar</button></form></details>` : '';
     const pz = (f) => f.prazo != null ? `entrega em ${f.prazo} dias` : 'prazo não informado';
     const pedir = r.filter((f) => f.forn && linkZap(f.forn.whatsapp, ''));
-    alvo.querySelector('.meta').outerHTML = !r.length ? vazioBox('vazio', 'Nenhum fornecedor ligado a este produto e nenhuma compra registrada ainda.') : (pedir.length ? `<button type="button" class="btn principal" id="todos">Pedir cotação a todos (${pedir.length})</button><div id="cot" class="cartao" hidden></div>` : '') + r.map((f, k) => {
-      const v = f.variacao, seta = v == null ? '<small>1ª compra</small>' : Math.abs(v) < 0.0005 ? '<small>sem mudança</small>' : v > 0 ? `<span class="sobe">▲ subiu ${(v * 100).toFixed(1).replace('.', ',')}%</span>` : `<span class="desce">▼ baixou ${(-v * 100).toFixed(1).replace('.', ',')}%</span>`;
+    alvo.querySelector('.meta').outerHTML = !r.length ? vazioBox('vazio', 'Nenhum fornecedor ligado a este produto e nenhuma compra registrada ainda.') : (pedir.length ? `<button type="button" class="btn principal" id="todos">Pedir cotação a todos (${pedir.length})</button><div id="cot" class="cartao" hidden></div>` : '') + r.map((f) => {
+      const v = f.variacao, seta = v == null ? '<small>só 1 compra registrada</small>' : Math.abs(v) < 0.0005 ? '<small>sem mudança</small>' : v > 0 ? `<span class="sobe">▲ subiu ${(v * 100).toFixed(1).replace('.', ',')}%</span>` : `<span class="desce">▼ baixou ${(-v * 100).toFixed(1).replace('.', ',')}%</span>`;
       if (!f.ultimo) return `<div class="forn sem"><div class="forn-cab"><b class="fn">${selo(f.fornecedor)}${esc(f.fornecedor)}</b><span class="preco sempreco">sem preço ainda</span></div><small>${pz(f)}</small><div class="linha"><small>Nunca compramos deste fornecedor.</small>${zap(f)}</div></div>`;
       const cx = f.emb > 1 ? ` · ${brl(f.ultimo.preco)} a caixa de ${f.emb}` : '';
-      const eh = k === 0 && !f.suspeito; return `<div class="forn ${eh ? 'menor' : ''} ${f.suspeito ? 'susp' : ''}"><div class="forn-cab"><b class="fn">${selo(f.fornecedor)}${esc(f.fornecedor)}</b><span class="preco">${brl(f.porUn)} / ${esc(f.unidade)}</span></div>
+      const eh = !!f.menor; return `<div class="forn ${eh ? 'menor' : ''} ${f.suspeito ? 'susp' : ''}"><div class="forn-cab"><b class="fn">${selo(f.fornecedor)}${esc(f.fornecedor)}</b><span class="preco">${brl(f.porUn)} / ${esc(f.unidade)}</span></div>
         <small>${f.suspeito ? '<span class="chip-conf">confira a unidade · pode ser caixa</span> ' : ''}${eh ? '<span class="chip-ok">✔ menor preço por unidade</span> ' : ''}${fdata(f.ultimo.data)}${f.ultimo.nf ? ' · NF ' + esc(f.ultimo.nf) : ''}${cx} · ${pz(f)}</small><div class="linha">${seta}${zap(f)}</div>${grafico(f.compras)}${caixa(f)}</div>`; }).join('') + '<p class="meta">Preço da última nota de cada fornecedor. Compare só a mesma unidade.</p>' + (outras.length ? `<details class="outras"><summary>Outras entradas (clientes/devoluções?) · ${outras.length}</summary><p class="meta">Quem não é fornecedor da planilha nem foi marcado. Fica fora da comparação. Se for fornecedor de verdade, promova.</p>${outras.map((o) => `<div class="forn sem"><div class="forn-cab"><b class="fn">${selo(o.fornecedor)}${esc(o.fornecedor)}</b><span class="preco">${brl(o.ultimo.preco)} / ${esc(o.unidade)}</span></div><small>${fdata(o.ultimo.data)}${o.ultimo.nf ? ' · NF ' + esc(o.ultimo.nf) : ''}</small>${o.forn ? `<div class="linha"><span></span><button type="button" class="btn" data-prom="${esc(o.forn.id)}">É fornecedor: promover</button></div>` : ''}</div>`).join('')}</details>` : '');
     alvo.querySelectorAll('button[data-cad]').forEach((b) => { b.onclick = () => telaForn({ id: b.dataset.cad, origem: { cod, nome } }); }); // opens Fornecedores filtered on this supplier, WhatsApp field focused
     alvo.querySelectorAll('button[data-prom]').forEach((b) => { b.onclick = () => promover(b.dataset.prom, () => { if (currentNavigation(token)) telaPrecos(cod, nome, false); }); });
-    if (PEND) { const p = PEND; PEND = null; alvo.querySelector('h2').insertAdjacentHTML('afterend', `<p class="desf aviso ok" role="status">${esc(p.t)} <button type="button" class="btn">Desfazer</button></p>`); alvo.querySelector('.desf button').onclick = async () => { try { await p.fn(); if (!currentNavigation(token)) return; toast('Desfeito.'); telaPrecos(cod, nome, false); } catch (e) { if (!currentNavigation(token) || e.stale) return; toast(e.message); } }; }
+    if (PEND) { const p = PEND; PEND = null; alvo.querySelector('h2').insertAdjacentHTML('afterend', `<p class="desf aviso ok" role="status">${esc(p.t)} <button type="button" class="btn">Desfazer</button></p>`); alvo.querySelector('.desf button').onclick = async () => { try { await p.fn(); if (!currentNavigation(token)) return; toast('Desfeito.'); telaPrecos(cod, nome, false); } catch (e) { if (!e.stale && token.session === sessionGeneration) toast('Não desfez. ' + e.message); } }; }
     alvo.querySelectorAll('.cxf').forEach((fm) => { fm.onsubmit = async (ev) => { ev.preventDefault(); const fid = fm.dataset.f, antes = Number(fm.dataset.e) > 1 ? Number(fm.dataset.e) : null, nv = fm.emb.value === '' ? null : Number(fm.emb.value), nm = (r.find((x) => x.forn && String(x.forn.id) === fid) || {}).fornecedor;
       if (nv !== null && (!Number.isInteger(nv) || nv < 1)) return toast('Use um número inteiro, 1 ou mais.');
       if (!confirm(nv ? `Gravar "${nv} unidades por caixa" para ${nm} neste produto? A comparação de preço vai usar o preço por unidade.` : `Tirar a caixa de ${nm} neste produto? O preço volta a valer por unidade comprada.`)) return;
-      const b = fm.querySelector('button'); b.disabled = true; try { await salvarEmb(cod, fid, nv); if (!currentNavigation(token)) return; PEND = { t: `Salvo: ${nv ? nv + ' unidades por caixa' : 'sem caixa'} (${nm}).`, fn: () => salvarEmb(cod, fid, antes) }; telaPrecos(cod, nome, false); } catch (e) { if (!currentNavigation(token) || e.stale) return; toast(e.message); b.disabled = false; } }; });
+      const b = fm.querySelector('button'); b.disabled = true; try { await salvarEmb(cod, fid, nv); if (!currentNavigation(token)) return; PEND = { t: `Salvo: ${nv ? nv + ' unidades por caixa' : 'sem caixa'} (${nm}).`, fn: () => salvarEmb(cod, fid, antes) }; telaPrecos(cod, nome, false); } catch (e) { if (e.stale || token.session !== sessionGeneration) return; toast(currentNavigation(token) ? e.message : `${nm}: caixa não salva. ${e.message}`); b.disabled = false; } }; });
     const bt = alvo.querySelector('#todos'); if (bt) bt.onclick = () => cotar(alvo.querySelector('#cot'), pedir, msg, bt, cod);
     const quoteState = quotationDrafts.get(String(cod));
     if (bt && quoteState) { const n = pedir.filter((f) => quoteState.sent.has(String(f.forn.id))).length; bt.textContent = `Pedir cotação a todos (${n}/${pedir.length} enviados)`; if (quoteState.expanded) cotar(alvo.querySelector('#cot'), pedir, msg, bt, cod); }
@@ -249,17 +251,21 @@ async function telaPrecos(cod, nome, topo = true) {
 }
 let FT = 'forn';
 async function telaForn(context = '') {
+  renovar();
   rememberSearch(); const token = navigationToken(), origin = typeof context === 'object' ? context.origem : null, supplierId = typeof context === 'object' ? String(context.id) : null;
   clearTimeout(searchTimer); searchController?.abort(); $('#sair').hidden = DEMO; abas('forn'); $('#main').onclick = null; $('#main').classList.remove('duas', 'produto-ativo', 'anim');
   $('#main').innerHTML = `${origin ? '<button class="btn" type="button" id="return-product">Voltar sem salvar</button>' : ''}<label class="campo">Fornecedor<input type="search" id="qf" placeholder="nome do fornecedor" autocomplete="off"></label><div class="barra" id="ft"></div><p class="meta" id="cont">Carregando…</p><div id="lista" aria-busy="true">${sk(4, 'alto')}</div>`;
   const back = () => { telaBusca(); telaPrecos(origin.cod, origin.nome); };
-  if (origin) $('#return-product').onclick = back;
+  if (origin) $('#return-product').onclick = () => { supplierDrafts.delete(supplierId); back(); };
   let fs; try { fs = await forns(); if (!currentNavigation(token)) return; }
   catch (e) { if (currentNavigation(token) && !e.stale) { $('#cont').textContent = 'Fornecedores não carregados.'; persistentError($('#lista'), e, () => telaForn(context)); } return; }
   $('#lista').setAttribute('aria-busy', 'false');
   if (supplierId) { FT = 'todos'; $('#qf').value = (fs.find((f) => String(f.id) === supplierId) || {}).nome || ''; }
   else $('#qf').value = typeof context === 'string' ? context : '';
-  const capture = () => $('#lista').querySelectorAll('form').forEach((fm) => supplierDrafts.set(fm.dataset.id, { whatsapp: fm.whatsapp.value, prazo: fm.prazo.value }));
+  const campos = (f) => ({ whatsapp: f.whatsapp || '', prazo: String(f.prazo_dias ?? '') });
+  // a draft holds only the fields really changed, so an old untouched field never overwrites what another person saved
+  const capture = () => $('#lista').querySelectorAll('form').forEach((fm) => { const base = campos(fs.find((x) => String(x.id) === fm.dataset.id)), d = {}; for (const k in base) if (fm[k].value.trim() !== base[k]) d[k] = fm[k].value; Object.keys(d).length ? supplierDrafts.set(fm.dataset.id, d) : supplierDrafts.delete(fm.dataset.id); });
+  const marca = (fm) => { const s = fm.querySelector('.form-status'), falta = supplierDrafts.has(fm.dataset.id); s.className = 'form-status' + (falta ? ' aviso atencao' : ''); s.setAttribute('role', 'status'); s.textContent = falta ? 'Não salvo.' : ''; };
   const draw = () => {
     if (!currentNavigation(token)) return;
     capture(); const active = document.activeElement, focusedId = active?.closest('form')?.dataset.id, field = active?.name, start = active?.selectionStart;
@@ -267,25 +273,30 @@ async function telaForn(context = '') {
     $('#ft').innerHTML = [['forn', `Fornecedores (${nF})`], ['outras', `Outras entradas (${fs.length - nF})`], ['todos', 'Todos']].map(([v,t]) => `<button class="chip" type="button" data-ft="${v}" aria-pressed="${FT === v}">${t}</button>`).join('');
     const v = norm($('#qf').value), vis = fs.filter((f) => (FT === 'todos' || (FT === 'forn') === ehForn(f)) && (!v || norm(f.nome).includes(v))).slice(0,60);
     $('#cont').textContent = `${fs.filter((f) => linkZap(f.whatsapp, '')).length} de ${fs.length} fornecedores com WhatsApp` + (vis.length === 60 ? ' · mostrando 60, use a busca' : '');
-    $('#lista').innerHTML = vis.map((f) => { const draft = supplierDrafts.get(String(f.id)) || { whatsapp: f.whatsapp || '', prazo: f.prazo_dias ?? '' }; return `<form class="forn linhaf" data-id="${esc(f.id)}"><b class="fn">${selo(f.nome)}${esc(f.nome)}</b><label class="campo">WhatsApp<input name="whatsapp" inputmode="tel" value="${esc(draft.whatsapp)}" placeholder="(11) 98888-7777"></label><label class="campo">Prazo (dias)<input name="prazo" type="number" min="0" max="365" value="${esc(draft.prazo)}"></label><button class="btn" type="submit">Salvar</button>${origin && String(f.id) === supplierId ? '<button class="btn" type="submit" name="return" value="yes">Salvar e voltar ao produto</button>' : ''}${f.e_fornecedor === true && !f.ligado ? `<button class="btn" type="button" data-desm="${esc(f.id)}">Voltar para outras entradas</button>` : ''}${ehForn(f) ? '' : `<button class="btn" type="button" data-prom="${esc(f.id)}">É fornecedor: promover</button>`}<p class="form-status" role="status"></p></form>`; }).join('') || vazioBox('vazio', 'Nenhum fornecedor encontrado. Limpe ou ajuste o filtro.');
+    $('#lista').innerHTML = vis.map((f) => { const draft = { ...campos(f), ...supplierDrafts.get(String(f.id)) }; return `<form class="forn linhaf" data-id="${esc(f.id)}"><b class="fn">${selo(f.nome)}${esc(f.nome)}</b><label class="campo">WhatsApp<input name="whatsapp" inputmode="tel" value="${esc(draft.whatsapp)}" placeholder="(11) 98888-7777"></label><label class="campo">Prazo (dias)<input name="prazo" type="number" min="0" max="365" value="${esc(draft.prazo)}"></label><button class="btn" type="submit">Salvar</button>${origin && String(f.id) === supplierId ? '<button class="btn" type="submit" name="return" value="yes">Salvar e voltar ao produto</button>' : ''}${f.e_fornecedor === true && !f.ligado ? `<button class="btn" type="button" data-desm="${esc(f.id)}">Voltar para outras entradas</button>` : ''}${ehForn(f) ? '' : `<button class="btn" type="button" data-prom="${esc(f.id)}">É fornecedor: promover</button>`}<p class="form-status" role="status"></p></form>`; }).join('') || vazioBox('vazio', 'Nenhum fornecedor encontrado. Limpe ou ajuste o filtro.');
+    capture(); $('#lista').querySelectorAll('form').forEach(marca);
     if (focusedId && field) { const input = $(`#lista form[data-id="${CSS.escape(focusedId)}"] [name="${field}"]`); input?.focus({ preventScroll: true }); if (typeof start === 'number' && input?.type !== 'number') input.setSelectionRange(start,start); }
   };
   $('#qf').oninput = draw; $('#ft').onclick = (ev) => { const b = ev.target.closest('[data-ft]'); if (b) { FT = b.dataset.ft; draw(); $('#ft').querySelector(`[data-ft="${FT}"]`)?.focus(); } };
-  $('#lista').oninput = capture;
+  $('#lista').oninput = (ev) => { capture(); const fm = ev.target.closest('form'); if (fm) marca(fm); };
   $('#lista').onclick = (ev) => {
     const b = ev.target.closest('button[data-prom]'); if (b) promover(b.dataset.prom, () => { if (currentNavigation(token)) { PEND = null; draw(); toast('Marcado como fornecedor.'); } });
-    const u = ev.target.closest('button[data-desm]'); if (u) { const f = fs.find((x) => String(x.id) === u.dataset.desm); salvarForn(f.id, { e_fornecedor: null }).then(() => { if (!currentNavigation(token)) return; f.e_fornecedor = null; draw(); toast('Voltou para outras entradas.'); }).catch((e) => { if (currentNavigation(token) && !e.stale) toast(e.message); }); }
+    const u = ev.target.closest('button[data-desm]'); if (u) { const f = fs.find((x) => String(x.id) === u.dataset.desm); salvarForn(f.id, { e_fornecedor: null }).then(() => { f.e_fornecedor = null; if (!currentNavigation(token)) return; draw(); toast('Voltou para outras entradas.'); }).catch((e) => { if (!e.stale && token.session === sessionGeneration) toast(`${f.nome}: não salvou. ${e.message}`); }); }
   };
   draw(); (supplierId && $(`#lista form[data-id="${CSS.escape(supplierId)}"] input[name="whatsapp"]`) || $('#qf')).focus();
   $('#lista').onsubmit = async (ev) => {
     ev.preventDefault(); const fm = ev.target, f = fs.find((x) => String(x.id) === fm.dataset.id), returnAfter = ev.submitter?.name === 'return', buttons = fm.querySelectorAll('button'), situacao = (t, erro) => { const s = fm.querySelector('.form-status'); s.className = 'form-status aviso ' + (erro ? 'erro' : 'ok'); s.setAttribute('role', erro ? 'alert' : 'status'); s.textContent = t; }; capture();
-    const submitted = { whatsapp: fm.whatsapp.value, prazo: fm.prazo.value }, c = { whatsapp: submitted.whatsapp.trim() || null }; if (submitted.prazo !== '') c.prazo_dias = Number(submitted.prazo);
+    const submitted = { whatsapp: fm.whatsapp.value, prazo: fm.prazo.value }, zap = submitted.whatsapp.trim() || null, prazo = submitted.prazo === '' ? null : Number(submitted.prazo), c = {};
+    if (zap !== (f.whatsapp || null)) c.whatsapp = zap; if (prazo !== (f.prazo_dias ?? null)) c.prazo_dias = prazo; // send only what changed
+    if (c.whatsapp && !linkZap(c.whatsapp, '')) return situacao('Confira o WhatsApp: DDD e número, um só por fornecedor. Nada foi salvo.', true);
+    if (c.prazo_dias === null) return situacao('O prazo ainda não pode ficar em branco. Nada foi salvo.', true); // shortcut: the column is NOT NULL, drop this when the database accepts empty
     buttons.forEach((b) => b.disabled = true); fm.setAttribute('aria-busy','true');
-    try { await salvarForn(f.id,c); if (token.session !== sessionGeneration) return; Object.assign(f,c);
+    try { if (Object.keys(c).length) await salvarForn(f.id,c); if (token.session !== sessionGeneration) return; Object.assign(f,c);
       if (!currentNavigation(token)) return;
+      capture(); if (supplierDrafts.has(String(f.id))) return marca(fm); // typed more while saving
       fm.classList.add('salvo'); situacao('Salvo.'); toast('Salvo.');
       if (returnAfter && fm.whatsapp.value === submitted.whatsapp && fm.prazo.value === submitted.prazo) { supplierDrafts.delete(String(f.id)); back(); }
-    } catch(e) { if (currentNavigation(token) && !e.stale) situacao(e.message, true); }
+    } catch(e) { if (e.stale || token.session !== sessionGeneration) return; if (currentNavigation(token)) situacao(e.message, true); else toast(`${f.nome}: não salvou. ${e.message}`); }
     finally { buttons.forEach((b) => b.disabled = false); fm.setAttribute('aria-busy','false'); if (fm.isConnected && currentNavigation(token)) (ev.submitter || fm.querySelector('button')).focus({ preventScroll: true }); }
   };
 }
@@ -293,7 +304,8 @@ async function telaForn(context = '') {
 const OC = 'compras-ocultos'; // supplier keys hidden from "O que subiu" on this device (not resale: market, gas station); nothing is deleted
 const ocultos = () => { try { return JSON.parse(localStorage.getItem(OC) || '[]'); } catch (_) { return []; } };
 const SUBIU = { min: 0.10, modo: 'forn' };
-const ha = (d) => { const n = Math.floor((Date.now() - new Date(d + 'T12:00:00')) / 864e5); return n <= 0 ? 'hoje' : n === 1 ? 'ontem' : n < 45 ? `há ${n} dias` : fdata(d); };
+const diasAtras = (d) => Math.round((Date.parse(new Date().toLocaleDateString('sv')) - Date.parse(d)) / 864e5); // calendar days, local date
+const ha = (d) => { const n = diasAtras(d); return n <= 0 ? 'hoje' : n === 1 ? 'ontem' : n < 45 ? `há ${n} dias` : fdata(d); };
 const faixa = (v) => v > 0.2 ? 'alta' : v > 0.1 ? 'media' : 'leve';
 const pc = (v) => (v * 100).toFixed(1).replace('.', ',') + '%';
 async function telaSubiu(animar = true) {
@@ -338,6 +350,7 @@ const horaLinhas = () => HORA_L || (HORA_L = (DEMO ? D.hora() : rest('/rest/v1/c
 const qtd = (n) => Number(n).toLocaleString('pt-BR', { maximumFractionDigits: 1 });
 const MOTIVO = { negativo: 'estoque negativo no HighSoft', pico: 'um mês só puxou a média', chegou: 'entrou depois desse estoque' };
 async function telaHora() {
+  renovar();
   rememberSearch(); const token = navigationToken(); clearTimeout(searchTimer); searchController?.abort();
   $('#sair').hidden = DEMO; abas('hora'); $('#main').onclick = null; $('#main').classList.remove('duas', 'produto-ativo', 'anim');
   $('#main').innerHTML = `<div id="hora" aria-busy="true">${sk(5)}</div>`;
@@ -345,7 +358,7 @@ async function telaHora() {
   catch (e) { if (currentNavigation(token) && !e.stale) persistentError($('#hora'), e, telaHora); return; }
   $('#hora').setAttribute('aria-busy', 'false');
   if (!linhas.length) { $('#hora').innerHTML = vazioBox('vazio', 'Nenhum produto acabando nos próximos 30 dias, ou o estoque ainda não foi carregado.'); return; }
-  const l0 = linhas[0], idade = Math.floor((Date.now() - new Date(l0.estoque_data + 'T12:00:00')) / 864e5), mes = (d) => d.slice(5, 7) + '/' + d.slice(0, 4);
+  const l0 = linhas[0], idade = diasAtras(l0.estoque_data), mes = (d) => d.slice(5, 7) + '/' + d.slice(0, 4);
   const linha = (l) => `<div class="prod hora"><div class="prod-txt"><b>${esc(l.descricao)}</b><small>${esc(l.codigo_interno)} · vende ${qtd(l.media)} ${esc(l.unidade)} por mês · ${l.estoque < 0 && !(l.estoque + l.reserva < 0) ? `faltam ${qtd(-l.estoque)} para o que já está reservado` : `livre em ${fdata(l.estoque_data).slice(0, 5)}: ${qtd(l.estoque)}`} · ${l.ultima_compra ? 'última compra ' + ha(l.ultima_compra) : 'sem compra registrada de fornecedor'}</small></div>
     <span class="chip-f ${l.motivo ? 'conf' : l.dias < 3 ? 'alta' : l.dias <= 7 ? 'media' : 'leve'}">${l.motivo === 'negativo' ? 'conferir' : l.estoque < 0 ? 'faltando' : l.estoque === 0 ? 'acabou' : l.dias < 1 ? 'deve ter acabado' : Math.floor(l.dias) + (l.dias < 2 ? ' dia' : ' dias')}</span>
     <span class="sug">${l.motivo ? MOTIVO[l.motivo] : `comprar ${qtd(l.sugestao)} ${esc(l.unidade)}`}</span><button type="button" class="btn" data-ver="${esc(l.codigo_interno)}" data-nome="${esc(l.descricao)}">Ver preços</button></div>`;
