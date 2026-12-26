@@ -57,6 +57,7 @@ export const relacoes = async (cod) => [...Object.keys(PRECOS[cod] || {}).filter
   .reduce((a, r) => { const x = a.find((y) => y.fornecedor_id === r.fornecedor_id); x ? Object.assign(x, r) : a.push(r); return a; }, []).map((r) => ({ ...r, qtd_embalagem: (cod + '|' + r.fornecedor_id) in EMB ? EMB[cod + '|' + r.fornecedor_id] : r.qtd_embalagem }));
 export const salvarFornecedor = async (id, campos) => { Object.assign(FORN.find((f) => f.id === id), campos); };
 
+export const carga = async () => '2026-12-11'; // same day as the demo stock
 export const todas = async () => [...SEMENTE, ...deNotas()];
 export const nomes = async (cods) => Object.fromEntries(PRODUTOS.filter((p) => cods.includes(p.codigo_interno)).map((p) => [p.codigo_interno, p.descricao]));
 

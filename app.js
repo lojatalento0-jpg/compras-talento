@@ -3,7 +3,7 @@ const CFG = window.TALENTO_CFG, DEMO = !!CFG.demo, $ = (s) => document.querySele
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.'); // 1.234,56
 const fdata = (s) => (s ? s.split('-').reverse().join('/').replace('/' + new Date().getFullYear(), '') : ''); // year only when it is not the current one
-const D = DEMO ? await import('./demo.js?v=14') : null; // demo: sample data in memory, nothing leaves the browser
+const D = DEMO ? await import('./demo.js?v=15') : null; // demo: sample data in memory, nothing leaves the browser
 let sess = null; try { sess = JSON.parse(localStorage.getItem(SK) || 'null'); } catch (_) {}
 let sessionGeneration = 0, refreshFlight = null;
 const lerSessao = () => { try { return JSON.parse(localStorage.getItem(SK) || 'null'); } catch (_) { return null; } };
@@ -15,7 +15,7 @@ function outraSessao(enviado) {
   location.reload(); throw Object.assign(new Error('Sessão trocada.'), { stale: true });
 }
 function assertSession(g) { if (g !== sessionGeneration) throw Object.assign(new Error('Sessão encerrada.'), { stale: true }); }
-function clearSessionData() { sessionGeneration++; refreshFlight = null; HIST.clear(); REL.clear(); REL_WRITES.clear(); FORN = null; PEND = null; LINHAS = null; HORA_L = null; resetUiState(); }
+function clearSessionData() { sessionGeneration++; refreshFlight = null; HIST.clear(); REL.clear(); REL_WRITES.clear(); FORN = null; PEND = null; LINHAS = null; HORA_L = null; CARGA = null; resetUiState(); }
 const guardar = (s) => { if (!s || !sess || sess.user?.id !== s.user?.id) clearSessionData(); sess = s; s ? localStorage.setItem(SK, JSON.stringify(s)) : localStorage.removeItem(SK); };
 function toast(t) { const e = $('#toast'); clearTimeout(toastTimer); e.textContent = t; e.hidden = false; toastTimer = setTimeout(() => { e.hidden = true; }, 3500); }
 const rede = (e) => { throw e instanceof TypeError ? new Error('Sem conexão com o servidor. Confira a internet e tente de novo.') : e; }; // fetch reports a network failure as TypeError, in English
@@ -58,8 +58,22 @@ const memo = (m, k, f) => {
 };
 const HIST = new Map(), REL = new Map(), REL_WRITES = new Map();
 let lidoEm = Date.now(); // screens read again when what is in memory is over 10 minutes old
-function renovar() { if (Date.now() - lidoEm < 6e5) return; lidoEm = Date.now(); FORN = null; HORA_L = null; HIST.clear(); REL.clear(); }
+function renovar() { if (Date.now() - lidoEm < 6e5) return; lidoEm = Date.now(); FORN = null; HORA_L = null; CARGA = null; HIST.clear(); REL.clear(); }
 const historico = (cod) => memo(HIST, cod, async () => DEMO ? D.historico(cod) : rest('/rest/v1/precos_historico?codigo_interno=eq.' + encodeURIComponent(cod) + '&select=*'));
+let CARGA = null; // last purchase day in the HighSoft load. Not precos_historico: it also has XML notes, newer than the load, that would hide a late load
+const carga = () => {
+  if (CARGA) return CARGA;
+  const ultima = (t) => rest(`/rest/v1/${t}?select=data&data=lte.${new Date().toLocaleDateString('sv')}&order=data.desc&limit=1`); // a mistyped future date is ignored
+  const pending = (DEMO ? D.carga() : Promise.all(['compras_entradas', 'compras_mov_entradas'].map(ultima)).then((r) => r.flat().map((x) => x.data).sort().at(-1))).catch((e) => { if (CARGA === pending) CARGA = null; throw e; });
+  CARGA = pending; return pending;
+};
+const CARGA_P = '<p class="meta" data-carga>Conferindo até que dia vão as compras carregadas…</p>';
+async function mostrarCarga(p) { // fills the line on its own: slow or failed, the screen works and no date is shown
+  const d = await carga().catch(() => null); if (!p.isConnected) return;
+  if (!d) { p.textContent = 'Não deu para conferir até que dia vão as compras carregadas.'; return; }
+  const idade = diasAtras(d), velha = idade > 7; p.className = velha ? 'aviso atencao' : 'meta';
+  p.innerHTML = `Compras carregadas até <b>${fdata(d)}</b> (${velha ? `há ${idade} dias` : ha(d)}).${velha ? ' Está antigo: pode haver compra mais nova que ainda não aparece aqui.' : ''}`;
+}
 async function todas() { // whole history, paged: the server caps one answer at 1000 rows
   if (DEMO) return D.todas();
   const out = []; for (let o = 0; ; o += 1000) { const r = await rest('/rest/v1/precos_historico?select=*&order=codigo_interno,cnpj_fornecedor,data,nf&limit=1000&offset=' + o); out.push(...r); if (r.length < 1000) return out; }
@@ -236,6 +250,7 @@ async function telaPrecos(cod, nome, topo = true) {
       const cx = f.emb > 1 ? ` · ${brl(f.ultimo.preco)} a caixa de ${f.emb}` : '';
       const eh = !!f.menor; return `<div class="forn ${eh ? 'menor' : ''} ${f.suspeito ? 'susp' : ''}"><div class="forn-cab"><b class="fn">${selo(f.fornecedor)}${esc(f.fornecedor)}</b><span class="preco">${brl(f.porUn)} / ${esc(f.unidade)}</span></div>
         <small>${f.suspeito ? '<span class="chip-conf">confira a unidade · pode ser caixa</span> ' : ''}${eh ? '<span class="chip-ok">✔ menor preço por unidade</span> ' : ''}${fdata(f.ultimo.data)}${f.ultimo.nf ? ' · NF ' + esc(f.ultimo.nf) : ''}${cx} · ${pz(f)}</small><div class="linha">${seta}${zap(f)}</div>${grafico(f.compras)}${caixa(f)}</div>`; }).join('') + '<p class="meta">Preço da última nota de cada fornecedor. Compare só a mesma unidade.</p>' + (outras.length ? `<details class="outras"><summary>Outras entradas (clientes/devoluções?) · ${outras.length}</summary><p class="meta">Quem não é fornecedor da planilha nem foi marcado. Fica fora da comparação. Se for fornecedor de verdade, promova.</p>${outras.map((o) => `<div class="forn sem"><div class="forn-cab"><b class="fn">${selo(o.fornecedor)}${esc(o.fornecedor)}</b><span class="preco">${brl(o.ultimo.preco)} / ${esc(o.unidade)}</span></div><small>${fdata(o.ultimo.data)}${o.ultimo.nf ? ' · NF ' + esc(o.ultimo.nf) : ''}</small>${o.forn ? `<div class="linha"><span></span><button type="button" class="btn" data-prom="${esc(o.forn.id)}">É fornecedor: promover</button></div>` : ''}</div>`).join('')}</details>` : '');
+    alvo.querySelector('h2').insertAdjacentHTML('afterend', CARGA_P); mostrarCarga(alvo.querySelector('[data-carga]'));
     alvo.querySelectorAll('button[data-cad]').forEach((b) => { b.onclick = () => telaForn({ id: b.dataset.cad, origem: { cod, nome } }); }); // opens Fornecedores filtered on this supplier, WhatsApp field focused
     alvo.querySelectorAll('button[data-prom]').forEach((b) => { b.onclick = () => promover(b.dataset.prom, () => { if (currentNavigation(token)) telaPrecos(cod, nome, false); }); });
     if (PEND) { const p = PEND; PEND = null; alvo.querySelector('h2').insertAdjacentHTML('afterend', `<p class="desf aviso ok" role="status">${esc(p.t)} <button type="button" class="btn">Desfazer</button></p>`); alvo.querySelector('.desf button').onclick = async () => { try { await p.fn(); if (!currentNavigation(token)) return; toast('Desfeito.'); telaPrecos(cod, nome, false); } catch (e) { if (!e.stale && token.session === sessionGeneration) toast('Não desfez. ' + e.message); } }; }
@@ -365,11 +380,12 @@ async function telaHora() {
   const draw = () => {
     const { comprar, conferir } = horaDeComprar(linhas, new Date().toLocaleDateString('sv'), HORA.limite);
     $('#hora').innerHTML = `<p class="${idade > 3 ? 'aviso atencao' : 'meta'}">Estoque de <b>${fdata(l0.estoque_data)}</b> (${ha(l0.estoque_data)}). Os dias que faltam são uma estimativa: descontam o que costuma vender desde essa data.${idade > 3 ? ' Está antigo: confira na loja antes de comprar.' : ''}</p>
+      ${CARGA_P}
       <div class="barra"><span>Acaba em até</span>${[7, 15, 30].map((d) => `<button type="button" class="chip" data-lim="${d}" aria-pressed="${d === HORA.limite}">${d} dias</button>`).join('')}</div>
       <p class="meta" role="status">${comprar.length} para comprar · ${conferir.length} para conferir. Primeiro os que mais vendem em reais.</p>
       ${comprar.length ? `<div class="lista">${comprar.map(linha).join('')}</div>` : vazioBox('ok', 'Nada para comprar nesse prazo.')}
       ${conferir.length ? `<details class="grupo conf"><summary>${conferir.length} para conferir antes de comprar</summary><div class="lista">${conferir.map(linha).join('')}</div></details>` : ''}
-      <p class="meta">Média do que foi faturado de ${mes(l0.vendas_de)} a ${mes(l0.vendas_ate)}. "Livre" já desconta o que está reservado para clientes. A quantidade é para durar 30 dias. Só entram produtos vendidos em pelo menos 2 dos 3 meses.</p>`;
+      <p class="meta">Média do que foi faturado de ${mes(l0.vendas_de)} a ${mes(l0.vendas_ate)}. "Livre" já desconta o que está reservado para clientes. A quantidade é para durar 30 dias. Só entram produtos vendidos em pelo menos 2 dos 3 meses.</p>`; mostrarCarga($('#hora [data-carga]'));
   };
   draw(); scrollTo(0, HORA.scroll);
   $('#hora').onclick = (ev) => {
