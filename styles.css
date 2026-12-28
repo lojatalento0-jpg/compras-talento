@@ -87,6 +87,8 @@ button.link { padding:8px 4px; border:0; background:none; color:var(--marca-escu
 .form-status { margin:0; } .form-status:empty { display:none; }
 .outras { margin-top:14px; }
 
+.soltas h3 { margin:10px 0 8px; font-size:18px; }
+
 /* quote to every supplier */
 #voltar { margin-bottom:12px; } #todos { width:100%; max-width:420px; margin-bottom:14px; }
 #cot { max-width:640px; margin-bottom:16px; } .cont { margin:8px 0; font-weight:700; }

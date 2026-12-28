@@ -8,7 +8,8 @@ const PRODUTOS = [
   ['30510', 'REGISTRO GAVETA 3/4', 'DOCOL', 'UN'], ['40001', 'COLA PVC 175G', 'TIGRE', 'UN'],
   ['50010', 'FITA VEDA ROSCA 18MM X 50M', 'EXEMPLO', 'UN'], ['50020', 'LUVA SOLDAVEL 50MM', 'TIGRE', 'UN'],
   ['50030', 'TINTA ACRILICA BRANCA 18L', 'EXEMPLO', 'LT'], ['50040', 'FIO FLEXIVEL 2,5MM 100M', 'EXEMPLO', 'RL'],
-  ['50050', 'LAMPADA LED 9W BRANCA', 'EXEMPLO', 'UN'],
+  ['50050', 'LAMPADA LED 9W BRANCA', 'EXEMPLO', 'UN'], ['60010', 'INSETICIDA AEROSSOL 300ML', 'EXEMPLO', 'UN'],
+  ['60020', 'INSETICIDA EM PO 100G', 'EXEMPLO', 'UN'], ['60030', 'INSETICIDA GEL 10G', 'EXEMPLO', 'UN'],
 ].map(([codigo_interno, descricao, marca, unidade]) => ({ codigo_interno, descricao, marca, unidade }));
 const F = { alfa: ['alfa', 'Fornecedor Alfa'], beta: ['beta', 'Fornecedor Beta'], gama: ['gama', 'Fornecedor Gama'], delta: ['delta', 'Fornecedor Delta'],
   exe: ['00000000000191', 'DISTRIBUIDORA EXEMPLO LTDA'], mod: ['11222333000181', 'FERRAGENS MODELO LTDA'], p1: ['p1', 'MARIA APARECIDA DA SILVA'], p2: ['p2', 'JOSE CARLOS PEREIRA'] };
@@ -65,6 +66,9 @@ export const criarPedido = async (p) => { PED.push({ id: PED.length + 1, status:
 export const mudarPedido = async (id, de, c) => { const p = PED.find((x) => String(x.id) === String(id) && x.status === de); return p ? [Object.assign(p, c)] : []; };
 export const vendedores = async () => [{ nome: 'Vendedor Um' }, { nome: 'Vendedor Dois' }, { nome: 'Vendedor Três' }];
 
+const CUSTO = { 60010: ['2021-05-10', 9.9], 60020: [null, 4.5] };
+export const custoSistema = async (cod) => (CUSTO[cod] ? [{ ultima_compra: CUSTO[cod][0], custo: CUSTO[cod][1], um: 'UN', relatorio_em: '2026-12-11' }] : []);
+export const semFornecedor = async (cod) => (cod === '50040' ? [{ data: '2026-06-09', quantidade: 12, um: 'RL', preco_unit: 209.9, nome_planilha: 'ATACADO EXEMPLO LTDA' }, { data: '2025-11-18', quantidade: 6, um: 'RL', preco_unit: 198, nome_planilha: null }] : []);
 export const carga = async () => '2026-12-11'; // same day as the demo stock
 export const todas = async () => [...SEMENTE, ...deNotas()];
 export const nomes = async (cods) => Object.fromEntries(PRODUTOS.filter((p) => cods.includes(p.codigo_interno)).map((p) => [p.codigo_interno, p.descricao]));
