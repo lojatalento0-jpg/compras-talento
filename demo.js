@@ -30,6 +30,7 @@ const PRECOS = {
   50030: { alfa: [289, 279], beta: [275, 312], gama: [282, 282] },
   50040: { alfa: [219, 256], delta: [231, 224], beta: [215, 215] },
   50050: { alfa: [7.9, 7.5], beta: [7.2, 7.8], gama: [8.1, 7.4], delta: [30.8] }, // delta: box price saved as unit (suspect)
+  60030: { alfa: [2.75], beta: [27.5], gama: [28] }, // alfa: piece price against boxes (too low, no badge)
 };
 const dia = (n) => new Date(Date.UTC(2026, 10, 28) - n * 864e5).toISOString().slice(0, 10); // all seeds end by 2026-11-28
 let nf = 4000;
@@ -64,6 +65,7 @@ const PED = [['20110', 'repor', null, 'Vendedor Um', 'aberto', 0, 'sobraram 12 n
 export const pedidos = async () => PED.map((p) => ({ ...p })).sort((a, b) => b.criado_em.localeCompare(a.criado_em));
 export const criarPedido = async (p) => { PED.push({ id: PED.length + 1, status: 'aberto', criado_em: new Date().toISOString(), pedido_em: null, chegou_em: null, ...p }); };
 export const mudarPedido = async (id, de, c) => { const p = PED.find((x) => String(x.id) === String(id) && x.status === de); return p ? [Object.assign(p, c)] : []; };
+export const unidades = async (f) => PRODUTOS.filter((p) => f.includes(p.codigo_interno));
 export const vendedores = async () => [{ nome: 'Vendedor Um' }, { nome: 'Vendedor Dois' }, { nome: 'Vendedor Três' }];
 
 const CUSTO = { 60010: ['2021-05-10', 9.9], 60020: [null, 4.5] };

@@ -45,16 +45,18 @@ export function subiram(linhas, min = 0.10) {
 // One product -> every supplier that sells it: purchase history merged with the product<->supplier list.
 // hist = purchase rows, rels = [{fornecedor_id, prazo_dias, qtd_embalagem}], acha(chave, nome) -> supplier row or undefined.
 // Price per unit = last price / units per box (qtd_embalagem, empty = 1). Cheapest per unit first; suppliers never bought from come last.
-export function comparar(hist, rels, acha) {
+export function comparar(hist, rels, acha, hoje = Date.now()) {
   const emb = (f) => Number((rels.find((r) => f && String(r.fornecedor_id) === String(f.id)) || {}).qtd_embalagem) || 1;
   const prazo = (f) => { const r = rels.find((x) => f && String(x.fornecedor_id) === String(f.id)); return (r && r.prazo_dias) ?? (f && f.prazo_dias) ?? null; };
   const com = resumo(hist).map((r) => { const f = acha(r.chave, r.fornecedor), e = emb(f); return { ...r, forn: f || null, emb: e, porUn: r.ultimo.preco / e, prazo: prazo(f) }; })
   const med = (a) => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
   com.forEach((c, i) => { const o = com.filter((_, j) => j !== i).map((x) => x.porUn); c.suspeito = o.length >= 2 && c.porUn > 2.5 * med(o); }); // >2.5x the others' median: probably a box price saved as unit
+  // the opposite: more than 2.5x below the others, probably a piece price against box prices
+  com.forEach((c) => { const o = com.filter((x) => x !== c && !x.suspeito).map((x) => x.porUn); c.baixo = !c.suspeito && o.length > 0 && c.porUn * 2.5 < med(o); c.antigo = hoje - Date.parse(c.ultimo.data) > 180 * 864e5; });
   com.sort((a, b) => (a.suspeito - b.suspeito) || a.porUn - b.porUn);
-  // "lowest price" badge: needs another supplier in the same unit, and a price at most 180 days older than the newest one
+  // "lowest price" badge: needs another supplier in the same unit, a believable price and a purchase in the last 180 days
   const top = com[0], quem = (c) => (c.forn ? String(c.forn.id) : c.chave);
-  if (top && !top.suspeito && com.some((c) => c.unidade === top.unidade && quem(c) !== quem(top)) && Math.max(...com.map((c) => Date.parse(c.ultimo.data))) - Date.parse(top.ultimo.data) < 180 * 864e5) top.menor = true;
+  if (top && !top.suspeito && !top.baixo && !top.antigo && com.some((c) => c.unidade === top.unidade && quem(c) !== quem(top))) top.menor = true;
   const vistos = new Set(com.filter((c) => c.forn).map((c) => String(c.forn.id)));
   const sem = rels.filter((r) => !vistos.has(String(r.fornecedor_id))).map((r) => ({ forn: acha(null, null, r.fornecedor_id) || null, prazo: r.prazo_dias ?? null })).filter((s) => s.forn)
     .map((s) => ({ ...s, fornecedor: s.forn.nome, ultimo: null, prazo: s.prazo ?? s.forn.prazo_dias ?? null }));
