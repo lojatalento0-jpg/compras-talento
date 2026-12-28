@@ -15,6 +15,12 @@ export function resumo(linhas) {
 }
 
 // Brazilian number -> wa.me link; null when it can't be a phone. shortcut: assumes BR numbers only.
+// quantity typed the Brazilian way: "1.000" = 1000, "2,5" = 2.5, "" = null, anything else = NaN
+export function lerQtd(t) {
+  const s = String(t).trim(); if (!s) return null;
+  if (/^[1-9]\d{0,2}(\.\d{3})+(,\d+)?$/.test(s)) return Number(s.replaceAll('.', '').replace(',', '.'));
+  return /^\d+(,\d+|\.\d{1,2})?$/.test(s) ? Number(s.replace(',', '.')) : NaN;
+}
 export function linkZap(fone, texto) {
   let d = String(fone || '').replace(/\D/g, '');
   if (!/^(55)?[1-9]{2}\d{8,9}$/.test(d)) return null; // one number, with area code

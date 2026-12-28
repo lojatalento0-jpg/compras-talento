@@ -1,9 +1,9 @@
-import { linkZap, subiram, comparar, horaDeComprar } from './precos.js?v=11';
+import { linkZap, subiram, comparar, horaDeComprar, lerQtd } from './precos.js?v=12';
 const CFG = window.TALENTO_CFG, DEMO = !!CFG.demo, $ = (s) => document.querySelector(s), SK = 'compras-sessao', SUB = 'Preço por fornecedor'; // own session key: separate from the Conferência app
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.'); // 1.234,56
 const fdata = (s) => (s ? s.split('-').reverse().join('/').replace('/' + new Date().getFullYear(), '') : ''); // year only when it is not the current one
-const D = DEMO ? await import('./demo.js?v=18') : null; // demo: sample data in memory, nothing leaves the browser
+const D = DEMO ? await import('./demo.js?v=19') : null; // demo: sample data in memory, nothing leaves the browser
 let sess = null; try { sess = JSON.parse(localStorage.getItem(SK) || 'null'); } catch (_) {}
 let sessionGeneration = 0, refreshFlight = null;
 const lerSessao = () => { try { return JSON.parse(localStorage.getItem(SK) || 'null'); } catch (_) { return null; } };
@@ -17,7 +17,8 @@ function outraSessao(enviado) {
 function assertSession(g) { if (g !== sessionGeneration) throw Object.assign(new Error('Sessão encerrada.'), { stale: true }); }
 function clearSessionData() { sessionGeneration++; refreshFlight = null; HIST.clear(); REL.clear(); REL_WRITES.clear(); FORN = null; PEND = null; LINHAS = null; HORA_L = null; CARGA = null; resetUiState(); }
 const guardar = (s) => { if (!s || !sess || sess.user?.id !== s.user?.id) clearSessionData(); sess = s; s ? localStorage.setItem(SK, JSON.stringify(s)) : localStorage.removeItem(SK); };
-function toast(t) { const e = $('#toast'); clearTimeout(toastTimer); e.textContent = t; e.hidden = false; toastTimer = setTimeout(() => { e.hidden = true; }, 3500); }
+function toast(t, desfazer) { const e = $('#toast'); clearTimeout(toastTimer); e.textContent = t; e.hidden = false; toastTimer = setTimeout(() => { e.hidden = true; }, desfazer ? 9000 : 3500);
+  if (desfazer) { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.textContent = 'Desfazer'; b.onclick = () => { e.hidden = true; desfazer(); }; e.append(b); } }
 const rede = (e) => { throw e instanceof TypeError ? new Error('Sem conexão com o servidor. Confira a internet e tente de novo.') : e; }; // fetch reports a network failure as TypeError, in English
 async function readRequest(url, opt = {}, consume = (response) => response) {
   const controller = new AbortController(), abort = () => controller.abort(), timer = setTimeout(abort, 20000);
@@ -141,6 +142,7 @@ function salvarEmb(cod, fid, v) {
   })().finally(() => { if (REL_WRITES.get(cod) === write) REL_WRITES.delete(cod); });
   REL_WRITES.set(cod, write); return write;
 }
+let VOLTA = null; // list the product was opened from: { nome, fn }; null = the product search
 let PEND = null; // undo hint shown once after saving units per box
 let LINHAS = null; // cached for the session; the list is recomputed on the % filter
 const achaForn = (fs) => (chave, nome, id) => id != null ? fs.find((y) => String(y.id) === String(id)) : fs.find((y) => y.codigo_highsoft && 'hs:' + y.codigo_highsoft === chave) || fs.find((y) => norm(y.nome) === norm(nome));
@@ -187,7 +189,7 @@ function telaLogin(msg, email = '') {
   };
 }
 function telaBusca() {
-  navigationToken(); clearTimeout(searchTimer); searchController?.abort();
+  VOLTA = null; navigationToken(); clearTimeout(searchTimer); searchController?.abort();
   $('#sair').hidden = DEMO; abas('precos'); $('#main').onclick = null;
   $('#main').classList.add('duas'); $('#main').classList.remove('anim', 'produto-ativo');
   if ($('#q') && $('#dir')) { $('#q').focus({ preventScroll: true }); window.scrollTo(0, searchSnapshot.page); return; }
@@ -238,27 +240,34 @@ function cotar(box, lista, msg, bt, cod) {
 async function telaPrecos(cod, nome, topo = true) {
   renovar();
   if (!$('#dir')) telaBusca();
-  rememberSearch(); const token = navigationToken(), alvo = $('#dir');
+  rememberSearch(); const token = navigationToken(), alvo = $('#dir'), ped = VOLTA?.ped && (VOLTA.ped.codigo_interno || '') === (cod || '') && VOLTA.ped.descricao === nome ? VOLTA.ped : null; // cod '' = request without a catalog code
   $('#main').classList.add('duas', 'produto-ativo');
   alvo.setAttribute('aria-busy', 'true');
-  alvo.innerHTML = '<button type="button" class="btn" id="voltar">← Outro produto</button><h2>' + esc(nome) + '</h2><div class="meta">' + sk(3, 'alto') + '</div>';
-  $('#voltar').onclick = telaBusca;
+  alvo.innerHTML = '<button type="button" class="btn" id="voltar">← ' + (VOLTA ? 'Voltar para ' + VOLTA.nome : 'Outro produto') + '</button><h2>' + esc(nome) + '</h2><div class="meta">' + sk(3, 'alto') + '</div>';
+  $('#voltar').onclick = VOLTA ? VOLTA.fn : telaBusca;
   { const h = alvo.querySelector('h2'); h.tabIndex = -1; h.focus({ preventScroll: true }); if (topo) rolar(h); }
   document.querySelectorAll('.prod.sel').forEach((e) => e.classList.remove('sel')); const b = document.querySelector(`button[data-cod="${CSS.escape(cod)}"]`); if (b) b.closest('.prod').classList.add('sel');
   try {
-    const [fs, hist, rels, soltas, custo] = await Promise.all([forns(), historico(cod), relacoes(cod), semFornecedor(cod), custoSistema(cod)]); if (!currentNavigation(token)) return; const ach = achaForn(fs), r = comparar(hist.filter((h) => ehForn(ach(h.cnpj_fornecedor, h.fornecedor))), rels, ach), outras = comparar(hist.filter((h) => !ehForn(ach(h.cnpj_fornecedor, h.fornecedor))), [], ach), msg = `Olá, tudo bem? Preciso de uma cotação de ${nome}. Qual o valor que está hoje?`;
+    const [fs, hist, rels, soltas, custo] = cod ? await Promise.all([forns(), historico(cod), relacoes(cod), semFornecedor(cod), custoSistema(cod)]) : [await forns(), [], [], [], null]; if (!currentNavigation(token)) return; const ach = achaForn(fs), r = comparar(hist.filter((h) => ehForn(ach(h.cnpj_fornecedor, h.fornecedor))), rels, ach), outras = comparar(hist.filter((h) => !ehForn(ach(h.cnpj_fornecedor, h.fornecedor))), [], ach), msg = `Olá, tudo bem? Preciso de uma cotação de ${nome}${ped?.quantidade ? ', quantidade ' + qped(ped.quantidade) : ''}. Qual o valor que está hoje?`;
     const zap = (f) => { const l = f.forn && linkZap(f.forn.whatsapp, msg); return l ? `<a class="btn zap" href="${esc(l)}" target="_blank" rel="noopener">WhatsApp</a>` : (f.forn ? `<button type="button" class="btn" data-cad="${esc(f.forn.id)}">Sem WhatsApp: cadastrar</button>` : '<small class="meta">sem cadastro de fornecedor</small>'); };
     const caixa = (f) => f.forn ? `<details class="cx"><summary>Unidades por caixa${f.emb > 1 ? ' (hoje ' + f.emb + ')' : ''}</summary><form class="cxf" data-f="${esc(f.forn.id)}" data-e="${f.emb}"><label class="campo">Quantas unidades vêm na caixa?<input name="emb" type="number" min="1" max="10000" step="1" inputmode="numeric" value="${f.emb > 1 ? f.emb : ''}" placeholder="vazio = vem solto"></label><button class="btn" type="submit">Salvar</button></form></details>` : '';
     const sem = soltas.filter((s) => !hist.some((h) => h.data === s.data && Number(h.preco) === Number(s.preco_unit))).slice(0, 5); // same day and price = the same purchase, already on a card
     const pz = (f) => f.prazo != null ? `entrega em ${f.prazo} dias` : 'prazo não informado';
     const pedir = r.filter((f) => f.forn && linkZap(f.forn.whatsapp, ''));
-    alvo.querySelector('.meta').outerHTML = (sem.length || r.some((f) => f.ultimo) ? '' : semCompra(custo)) + (!r.length ? '' : (pedir.length ? `<button type="button" class="btn principal" id="todos">Pedir cotação a todos (${pedir.length})</button><div id="cot" class="cartao" hidden></div>` : '') + r.map((f) => {
+    alvo.querySelector('.meta').outerHTML = (!cod ? '<p class="meta">Produto sem cadastro: não há preço nem compra para mostrar.</p>' : sem.length || r.some((f) => f.ultimo) ? '' : semCompra(custo)) + (!r.length ? '' : (pedir.length ? `<button type="button" class="btn principal" id="todos">Pedir cotação a todos (${pedir.length})</button><div id="cot" class="cartao" hidden></div>` : '') + r.map((f) => {
       const v = f.variacao, seta = v == null ? '<small>só 1 compra registrada</small>' : Math.abs(v) < 0.0005 ? '<small>sem mudança</small>' : v > 0 ? `<span class="sobe">▲ subiu ${(v * 100).toFixed(1).replace('.', ',')}%</span>` : `<span class="desce">▼ baixou ${(-v * 100).toFixed(1).replace('.', ',')}%</span>`;
       if (!f.ultimo) return `<div class="forn sem"><div class="forn-cab"><b class="fn">${selo(f.fornecedor)}${esc(f.fornecedor)}</b><span class="preco sempreco">sem preço ainda</span></div><small>${pz(f)}</small><div class="linha"><small>Nunca compramos deste fornecedor.</small>${zap(f)}</div></div>`;
       const cx = f.emb > 1 ? ` · ${brl(f.ultimo.preco)} a caixa de ${f.emb}` : '';
       const eh = !!f.menor; return `<div class="forn ${eh ? 'menor' : ''} ${f.suspeito ? 'susp' : ''}"><div class="forn-cab"><b class="fn">${selo(f.fornecedor)}${esc(f.fornecedor)}</b><span class="preco">${brl(f.porUn)} / ${esc(f.unidade)}</span></div>
         <small>${f.suspeito ? '<span class="chip-conf">confira a unidade · pode ser caixa</span> ' : ''}${eh ? '<span class="chip-ok">✔ menor preço por unidade</span> ' : ''}última compra ${fdata(f.ultimo.data)}${f.ultimo.nf ? ' · NF ' + esc(f.ultimo.nf) : ''}${cx} · ${pz(f)}</small><div class="linha">${seta}${zap(f)}</div>${grafico(f.compras)}${caixa(f)}</div>`; }).join('') + '<p class="meta">Preço da última nota de cada fornecedor. Compare só a mesma unidade.</p>') + (sem.length ? `<section class="soltas"><h3>${r.length ? 'Outras compras' : 'Últimas compras'}, sem fornecedor ligado</h3><div class="lista">${sem.map((s) => `<div class="prod"><div class="prod-txt"><b>${fdata(s.data)}</b><small>${esc(s.nome_planilha || 'fornecedor não informado no HighSoft')}${s.quantidade == null ? '' : ' · comprou ' + qtd(s.quantidade)}</small></div><b>${brl(s.preco_unit)} / ${esc(s.um || 'un.')}</b></div>`).join('')}</div><p class="meta">Estas compras não entram na comparação de menor preço.</p></section>` : '') + (outras.length ? `<details class="outras"><summary>Outras entradas (clientes/devoluções?) · ${outras.length}</summary><p class="meta">Quem não é fornecedor da planilha nem foi marcado. Fica fora da comparação. Se for fornecedor de verdade, promova.</p>${outras.map((o) => `<div class="forn sem"><div class="forn-cab"><b class="fn">${selo(o.fornecedor)}${esc(o.fornecedor)}</b><span class="preco">${brl(o.ultimo.preco)} / ${esc(o.unidade)}</span></div><small>${fdata(o.ultimo.data)}${o.ultimo.nf ? ' · NF ' + esc(o.ultimo.nf) : ''}</small>${o.forn ? `<div class="linha"><span></span><button type="button" class="btn" data-prom="${esc(o.forn.id)}">É fornecedor: promover</button></div>` : ''}</div>`).join('')}</details>` : '');
-    alvo.querySelector('h2').insertAdjacentHTML('afterend', CARGA_P); mostrarCarga(alvo.querySelector('[data-carga]'));
+    const temZap = (f) => !!linkZap(f.whatsapp, ''), livres = fs.filter((f) => ehForn(f) && !r.some((x) => x.forn && x.forn.id === f.id)).sort((a, b) => temZap(b) - temZap(a) || a.nome.localeCompare(b.nome));
+    alvo.insertAdjacentHTML('beforeend', `<details class="grupo conf"${pedir.length ? '' : ' open'}><summary>Falar com ${r.length ? 'outro' : 'um'} fornecedor</summary><label class="campo">Fornecedor<input type="search" id="qz" placeholder="nome do fornecedor" autocomplete="off"></label><div id="fz"></div></details>`);
+    const acharZap = () => { const v = norm($('#qz').value), vis = livres.filter((f) => (v ? norm(f.nome).includes(v) : temZap(f)));
+      $('#fz').innerHTML = (vis.length ? `<div class="lista">${vis.map((f) => `<div class="prod"><div class="prod-txt"><b>${esc(f.nome)}</b></div>${zap({ forn: f })}</div>`).join('')}</div>` : `<p class="meta">${v ? 'Nenhum fornecedor com esse nome.' : 'Nenhum outro fornecedor com WhatsApp.'}</p>`) + (v ? '' : '<p class="meta">Só os que têm WhatsApp cadastrado. Busque pelo nome para ver os outros.</p>'); };
+    $('#qz').oninput = acharZap; $('#fz').onclick = (ev) => { const b = ev.target.closest('[data-cad]'); if (b) telaForn({ id: b.dataset.cad, origem: { cod, nome } }); }; acharZap();
+    if (cod) { alvo.querySelector('h2').insertAdjacentHTML('afterend', CARGA_P); mostrarCarga(alvo.querySelector('[data-carga]')); }
+    if (ped) { alvo.querySelector('h2').insertAdjacentHTML('afterend', `<div class="cartao do-pedido"><div class="prod-txt"><b>Pedido de ${esc(ped.vendedor)}, ${quando(ped.criado_em)}</b><small>${MOTIVOS[ped.motivo]}${ped.quantidade ? ' · quantidade ' + qped(ped.quantidade) : ''}${ped.obs ? ' · ' + esc(ped.obs) : ''}</small></div><button type="button" class="btn">Já pedi</button></div>`);
+      const b = alvo.querySelector('.do-pedido button'); b.onclick = async () => { b.disabled = true; const ok = await moverPedido(ped, 'pedido'); if (!currentNavigation(token)) return; if (ok) VOLTA.fn(); else b.disabled = false; }; }
     alvo.querySelectorAll('button[data-cad]').forEach((b) => { b.onclick = () => telaForn({ id: b.dataset.cad, origem: { cod, nome } }); }); // opens Fornecedores filtered on this supplier, WhatsApp field focused
     alvo.querySelectorAll('button[data-prom]').forEach((b) => { b.onclick = () => promover(b.dataset.prom, () => { if (currentNavigation(token)) telaPrecos(cod, nome, false); }); });
     if (PEND) { const p = PEND; PEND = null; alvo.querySelector('h2').insertAdjacentHTML('afterend', `<p class="desf aviso ok" role="status">${esc(p.t)} <button type="button" class="btn">Desfazer</button></p>`); alvo.querySelector('.desf button').onclick = async () => { try { await p.fn(); if (!currentNavigation(token)) return; toast('Desfeito.'); telaPrecos(cod, nome, false); } catch (e) { if (!e.stale && token.session === sessionGeneration) toast('Não desfez. ' + e.message); } }; }
@@ -278,7 +287,7 @@ async function telaForn(context = '') {
   rememberSearch(); const token = navigationToken(), origin = typeof context === 'object' ? context.origem : null, supplierId = typeof context === 'object' ? String(context.id) : null;
   clearTimeout(searchTimer); searchController?.abort(); $('#sair').hidden = DEMO; abas('forn'); $('#main').onclick = null; $('#main').classList.remove('duas', 'produto-ativo', 'anim');
   $('#main').innerHTML = `${origin ? '<button class="btn" type="button" id="return-product">Voltar sem salvar</button>' : ''}<label class="campo">Fornecedor<input type="search" id="qf" placeholder="nome do fornecedor" autocomplete="off"></label><div class="barra" id="ft"></div><p class="meta" id="cont">Carregando…</p><div id="lista" aria-busy="true">${sk(4, 'alto')}</div>`;
-  const back = () => { telaBusca(); telaPrecos(origin.cod, origin.nome); };
+  const volta = VOLTA, back = () => { telaBusca(); VOLTA = volta; telaPrecos(origin.cod, origin.nome); };
   if (origin) $('#return-product').onclick = () => { supplierDrafts.delete(supplierId); back(); };
   let fs; try { fs = await forns(); if (!currentNavigation(token)) return; }
   catch (e) { if (currentNavigation(token) && !e.stale) { $('#cont').textContent = 'Fornecedores não carregados.'; persistentError($('#lista'), e, () => telaForn(context)); } return; }
@@ -398,22 +407,32 @@ async function telaHora() {
   draw(); scrollTo(0, HORA.scroll);
   $('#hora').onclick = (ev) => {
     const c = ev.target.closest('button[data-lim]'); if (c) { HORA.limite = Number(c.dataset.lim); draw(); $(`#hora [data-lim="${HORA.limite}"]`).focus(); return; }
-    const v = ev.target.closest('button[data-ver]'); if (v) { HORA.scroll = scrollY; telaBusca(); telaPrecos(v.dataset.ver, v.dataset.nome); }
+    const v = ev.target.closest('button[data-ver]'); if (v) { HORA.scroll = scrollY; telaBusca(); VOLTA = { nome: 'Hora de comprar', fn: telaHora }; telaPrecos(v.dataset.ver, v.dataset.nome); }
   };
 }
 // Sellers' requests. Same screen for both logins: the seller (VEND) can only ask and cancel; Compras moves the request along. The database enforces the same rules.
 let VEND = DEMO && /[?&]vendedor=1/.test(location.search), PEDIDOS = [], pedidosEm = null, NOMES = [];
-const novoPedido = (vendedor = '') => ({ vendedor, produto: null, q: '', quantidade: '', motivo: '', obs: '' });
+const novoPedido = () => ({ vendedor: '', produto: null, q: '', quantidade: '', motivo: '', obs: '' });
 let NOVO = novoPedido(); // kept while the user visits another tab
 const MOTIVOS = { encomenda: 'Encomenda de cliente', acabou: 'Acabou', repor: 'Está acabando' };
+const RECUSAS = ['Saiu de linha', 'Tem parecido na loja', 'Vende pouco', 'Outro'];
 const FIM = { chegou: 'Chegou', recusado: 'Não vamos comprar', cancelado: 'Cancelado pelo vendedor' };
+const qped = (n) => Number(n).toLocaleString('pt-BR'), recente = (t) => !!t && diasAtras(diaDe(t)) <= 7;
+const quando = (t) => { const d = diaDe(t); return diasAtras(d) <= 0 ? 'hoje' : 'em ' + d.split('-').reverse().join('/'); }; // owner: 'hoje', then the full date
 const diaDe = (t) => new Date(t).toLocaleDateString('sv'), hora = (t) => t.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-const lerPedidos = () => DEMO ? D.pedidos() : rest(`/rest/v1/compras_faltas?select=*&or=(status.in.(aberto,pedido),criado_em.gte.${diaDe(Date.now() - 30 * 864e5)})&order=criado_em.desc&limit=1000`); // shortcut: newest 1000, page it if requests pile up to that
-async function mudarPedido(id, de, para) { // filters by the old status: two people acting at once never overwrite each other
+const lerPedidos = () => DEMO ? D.pedidos() : rest(`/rest/v1/compras_faltas?select=*&or=(status.in.(aberto,pedido),criado_em.gte.${diaDe(Date.now() - 30 * 864e5)},chegou_em.gte.${diaDe(Date.now() - 30 * 864e5)})&order=criado_em.desc&limit=1000`); // shortcut: newest 1000, page it if requests pile up to that
+async function mudarPedido(id, de, para, porque) { // filters by the old status: two people acting at once never overwrite each other
   const c = { status: para }, agora = new Date().toISOString();
-  if (de === 'aberto' && para === 'pedido') c.pedido_em = agora; if (para === 'chegou') c.chegou_em = agora; if (de === 'chegou') c.chegou_em = null; if (de === 'pedido' && para === 'aberto') c.pedido_em = null;
+  if (de === 'aberto' && para === 'pedido') c.pedido_em = agora; if (para === 'chegou') c.chegou_em = agora; if (de === 'chegou') c.chegou_em = null; if (de === 'pedido' && para === 'aberto') c.pedido_em = null; if (para === 'recusado') c.motivo_recusa = porque; if (de === 'recusado') c.motivo_recusa = null;
   const r = DEMO ? await D.mudarPedido(id, de, c) : await rest(`/rest/v1/compras_faltas?id=eq.${id}&status=eq.${de}`, { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify(c) });
   if (!r || !r.length) throw new Error('Este pedido já tinha mudado. A lista foi atualizada.');
+}
+const FEITO = { pedido: 'marcado como já pedido.', chegou: 'marcado como chegou.', recusado: 'marcado como não vamos comprar.' };
+async function moverPedido(p, para, porque) { // true = saved; says what was done and lets Compras undo it
+  const g = sessionGeneration, de = p.status, tenta = async (...a) => { try { await mudarPedido(p.id, ...a); assertSession(g); return true; } catch (e) { if (!e.stale && g === sessionGeneration) toast(e.message); return false; } finally { if (g === sessionGeneration) atualizarPedidos(); } };
+  const ok = await tenta(de, para, porque);
+  if (ok) toast(p.descricao + ': ' + (para === 'cancelado' ? 'pedido cancelado. Se foi engano, avise Compras.' : de === 'aberto' || para === 'chegou' ? FEITO[para] : 'voltou.'), de === 'aberto' && para !== 'cancelado' || para === 'chegou' ? () => tenta(para, de) : null);
+  return ok;
 }
 async function atualizarPedidos() { // tab counter + list when it is on screen; true = read now
   const generation = sessionGeneration;
@@ -422,23 +441,24 @@ async function atualizarPedidos() { // tab counter + list when it is on screen; 
   finally { if (generation === sessionGeneration) { const n = PEDIDOS.filter((p) => p.status === 'aberto').length; $('#nav [data-aba=pedidos]').textContent = n ? `Pedidos (${n})` : 'Pedidos'; if (pedidosEm) { desenharPedidos(); jaPedido(); } } }
 }
 setInterval(() => { if (!document.hidden && (sess || DEMO) && pedidosEm) atualizarPedidos().then((ok) => { const m = $('#pquando'); if (m && !ok && pedidosEm) { m.className = 'aviso atencao'; m.textContent = `Sem conexão agora. Esta lista é das ${hora(pedidosEm)}.`; } }); }, 60000);
-let pedidosHtml = '';
+let pedidosHtml = '', RECUSA = null; // RECUSA: request whose refusal reason is being chosen
 function desenharPedidos() {
   const el = $('#peds'); if (!el) return;
   const ordem = Object.keys(MOTIVOS), porMotivo = (a, b) => ordem.indexOf(a.motivo) - ordem.indexOf(b.motivo) || a.criado_em.localeCompare(b.criado_em);
-  const linha = (p) => { const b = (para, t) => `<button type="button" class="btn" data-id="${p.id}" data-de="${p.status}" data-para="${para}">${t}</button>`;
-    const acoes = VEND ? (p.status === 'aberto' ? b('cancelado', 'Cancelar') : '') : ({ aberto: b('pedido', 'Já pedi') + b('recusado', 'Não vamos comprar'), pedido: b('chegou', 'Chegou') + b('aberto', 'Voltar'), chegou: b('pedido', 'Voltar'), recusado: b('aberto', 'Voltar') }[p.status] || '') + (p.codigo_interno && p.status === 'aberto' ? `<button type="button" class="btn" data-ver="${esc(p.codigo_interno)}" data-nome="${esc(p.descricao)}">Ver preços</button>` : '');
-    return `<div class="prod ped"><div class="prod-txt"><b>${esc(p.descricao)}</b><small>${p.codigo_interno ? esc(p.codigo_interno) : 'sem cadastro'} · ${esc(p.vendedor)}, ${ha(diaDe(p.criado_em))}${p.pedido_em ? ' · pedido ao fornecedor ' + ha(diaDe(p.pedido_em)) : ''}</small>${p.obs ? `<span class="obs">${esc(p.obs)}</span>` : ''}</div><b class="pq">${p.quantidade == null ? '' : qtd(p.quantidade)}</b><span class="chip-f ${{ encomenda: 'alta', acabou: 'media', repor: 'leve' }[p.motivo]}">${FIM[p.status] || MOTIVOS[p.motivo]}</span><span class="pac">${acoes}</span></div>`; };
-  const de = (...s) => PEDIDOS.filter((p) => s.includes(p.status)), ab = de('aberto').sort(porMotivo), pe = de('pedido').sort(porMotivo), fi = de('chegou', 'recusado', 'cancelado');
-  const h = `<h2>${VEND ? 'Esperando o setor de compras' : 'Pedidos novos'} (${ab.length})</h2>${ab.length ? `<div class="lista">${ab.map(linha).join('')}</div>` : vazioBox('ok', 'Nenhum pedido esperando.')}
-    ${pe.length ? `<h2>Já pedidos ao fornecedor (${pe.length})</h2><div class="lista">${pe.map(linha).join('')}</div>` : ''}
+  const linha = (p) => { const vista = p.status === 'chegou' && recente(p.chegou_em), b = (para, t) => `<button type="button" class="btn" data-id="${p.id}" data-para="${para}">${t}</button>`;
+    const acoes = VEND ? (p.status === 'aberto' ? b('cancelado', 'Cancelar') : '') : p.status === 'aberto' && String(p.id) === RECUSA ? '<span>Por que não?</span>' + RECUSAS.map((r) => `<button type="button" class="btn" data-id="${p.id}" data-para="recusado" data-porque="${r}">${r}</button>`).join('') + `<button type="button" class="btn" data-recusar="">Deixar como está</button>` : ({ aberto: b('pedido', 'Já pedi') + `<button type="button" class="btn" data-recusar="${p.id}">Não vamos comprar</button>`, cancelado: b('aberto', 'Voltar'), pedido: b('chegou', 'Chegou') + b('aberto', 'Voltar'), chegou: b('pedido', 'Voltar'), recusado: b('aberto', 'Voltar') }[p.status] || '') + (p.status === 'aberto' ? `<button type="button" class="btn" data-ver="${p.id}">${p.codigo_interno ? 'Ver preços' : 'Falar com fornecedor'}</button>` : '');
+    return `<div class="prod ped"><div class="prod-txt"><b>${esc(p.descricao)}</b><small><b>${p.codigo_interno ? esc(p.codigo_interno) : 'sem cadastro'}</b> · ${esc(p.vendedor)}, ${quando(p.criado_em)}${p.pedido_em ? ' · pedido ao fornecedor ' + quando(p.pedido_em) : ''}${p.chegou_em ? ' · <b>chegou ' + quando(p.chegou_em) + '</b>' : ''}${FIM[p.status] && !vista ? ' · ' + MOTIVOS[p.motivo] : ''}</small>${p.status === 'recusado' && p.motivo_recusa ? `<span class="obs">Motivo: <b>${esc(p.motivo_recusa)}</b></span>` : ''}${p.obs ? `<span class="obs">${esc(p.obs)}</span>` : ''}</div><b class="pq">${p.quantidade == null ? '' : qped(p.quantidade)}</b><span class="chip-f ${{ encomenda: 'alta', acabou: 'media', repor: 'leve' }[p.motivo]}">${vista ? MOTIVOS[p.motivo] : FIM[p.status] || MOTIVOS[p.motivo]}</span><span class="pac">${acoes}</span></div>`; };
+  const de = (...s) => PEDIDOS.filter((p) => s.includes(p.status)), ab = de('aberto').sort(porMotivo), pe = de('pedido').sort(porMotivo), fim = de('chegou', 'recusado', 'cancelado'), ch = fim.filter((p) => p.status === 'chegou' && recente(p.chegou_em)).sort(porMotivo), re = fim.filter((p) => VEND && p.status === 'recusado' && recente(p.criado_em)), fi = fim.filter((p) => !ch.includes(p) && !re.includes(p));
+  const bloco = (t, l, nota = '') => l.length ? `<h2>${t} (${l.length})</h2>${nota}<div class="lista">${l.map(linha).join('')}</div>` : '', chegou = bloco('Chegou na loja', ch, '<p class="meta">Nos últimos 7 dias. Encomenda de cliente: avise o cliente.</p>');
+  const h = `${VEND ? chegou : ''}<h2>${VEND ? 'Esperando o setor de compras' : 'Pedidos novos'} (${ab.length})</h2>${ab.length ? `<div class="lista">${ab.map(linha).join('')}</div>` : vazioBox('ok', 'Nenhum pedido esperando.')}
+    ${bloco('Já pedidos ao fornecedor', pe)}${VEND ? bloco('Compras não vai comprar', re) : chegou}
     ${fi.length ? `<details class="grupo conf"><summary>${fi.length} terminado${fi.length > 1 ? 's' : ''} nos últimos 30 dias</summary><div class="lista">${fi.map(linha).join('')}</div></details>` : ''}`;
   if (h !== pedidosHtml || !el.querySelector('h2')) { const aberto = el.querySelector('details')?.open; el.innerHTML = pedidosHtml = h; if (aberto && el.querySelector('details')) el.querySelector('details').open = true; } // unchanged list is left alone: keeps focus
   const m = $('#pquando'); m.className = 'meta'; m.textContent = `Atualizado às ${hora(pedidosEm)}. Atualiza sozinho a cada minuto.`;
 }
 function jaPedido() { // warns, never blocks: two customers may want the same product
   const el = $('#pja'); if (!el) return; const p = NOVO.produto?.codigo_interno && PEDIDOS.find((x) => x.codigo_interno === NOVO.produto.codigo_interno && ['aberto', 'pedido'].includes(x.status));
-  el.hidden = !p; if (p) el.textContent = `Este produto já está na lista: ${p.quantidade == null ? '' : qtd(p.quantidade) + ', '}por ${p.vendedor}, ${ha(diaDe(p.criado_em))}${p.status === 'pedido' ? ', já pedido ao fornecedor' : ''}. Envie de novo só se precisar de mais.`;
+  el.hidden = !p; if (p) el.textContent = `Este produto já está na lista: ${p.quantidade == null ? '' : qtd(p.quantidade) + ', '}por ${p.vendedor}, ${quando(p.criado_em)}${p.status === 'pedido' ? ', já pedido ao fornecedor' : ''}. Envie de novo só se precisar de mais.`;
 }
 async function telaPedidos() {
   rememberSearch(); const token = navigationToken(); clearTimeout(searchTimer); searchController?.abort();
@@ -447,7 +467,7 @@ async function telaPedidos() {
     <label class="campo">Quem está pedindo<select name="vendedor"><option value="">Escolha o nome</option></select></label>
     <div id="pprod"></div><p id="pja" class="aviso atencao" role="status" hidden></p>
     <div class="campo" role="group" aria-labelledby="pmot"><span id="pmot">Motivo</span><div class="barra">${Object.entries(MOTIVOS).reverse().map(([v, t]) => `<button type="button" class="chip" data-motivo="${v}" aria-pressed="${NOVO.motivo === v}">${t}</button>`).join('')}</div></div>
-    <label class="campo">Quantidade (se precisar)<input name="quantidade" type="number" min="0.01" max="100000" step="any" inputmode="decimal" value="${esc(NOVO.quantidade)}"></label>
+    <label class="campo">Quantidade (se precisar)<input name="quantidade" maxlength="12" autocomplete="off" inputmode="decimal" value="${esc(NOVO.quantidade)}"></label>
     <label class="campo">Observação (se precisar)<input name="obs" maxlength="300" autocomplete="off" placeholder="sobraram 2 na gôndola · notinha 12345" value="${esc(NOVO.obs)}"></label>
     <p class="meta">Em encomenda, coloque só o número da notinha, sem nome nem telefone do cliente.</p>
     <p id="perr" class="aviso erro" role="alert" hidden></p><button class="btn principal largo" type="submit">Enviar para Compras</button></form>
@@ -469,19 +489,20 @@ async function telaPedidos() {
   nomes(); produto(false);
   fm.oninput = (ev) => { if (['vendedor', 'quantidade', 'obs'].includes(ev.target.name)) { NOVO[ev.target.name] = ev.target.value; erro(''); } };
   fm.onclick = (ev) => { const b = ev.target.closest('[data-motivo]'); if (!b) return; NOVO.motivo = b.dataset.motivo; erro(''); fm.querySelectorAll('[data-motivo]').forEach((x) => x.setAttribute('aria-pressed', x === b)); };
-  fm.onsubmit = async (ev) => { ev.preventDefault(); const n = Number(NOVO.quantidade), b = fm.querySelector('[type=submit]'); if (b.disabled) return; // already sending
+  fm.onsubmit = async (ev) => { ev.preventDefault(); const n = lerQtd(NOVO.quantidade), b = fm.querySelector('[type=submit]'); if (b.disabled) return; // already sending
     if (!NOVO.vendedor) return erro(NOMES.length ? 'Escolha o seu nome.' : 'Ainda não há nomes de vendedores cadastrados.', fm.vendedor);
     if (!NOVO.produto) return erro('Escolha o produto na lista da busca.', $('#pq'));
     if (!NOVO.motivo) return erro('Escolha o motivo.', fm.querySelector('[data-motivo]'));
-    if (fm.quantidade.validity.badInput || (NOVO.quantidade !== '' && !(n > 0 && n <= 100000))) return erro('A quantidade precisa ser maior que zero. Se não souber, deixe em branco.', fm.quantidade);
+    if (n !== null && !(n > 0 && n <= 100000)) return erro('A quantidade precisa ser um número maior que zero, como 10, 2,5 ou 1.000. Se não souber, deixe em branco.', fm.quantidade);
     b.disabled = true; b.textContent = 'Enviando…';
-    const linha = { codigo_interno: NOVO.produto.codigo_interno, descricao: NOVO.produto.descricao, vendedor: NOVO.vendedor, quantidade: NOVO.quantidade === '' ? null : n, motivo: NOVO.motivo, obs: NOVO.obs.trim() || null };
-    try { DEMO ? await D.criarPedido(linha) : await rest('/rest/v1/compras_faltas', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(linha) }); assertSession(token.session); NOVO = novoPedido(linha.vendedor); toast('Pedido enviado.'); if (currentNavigation(token)) { telaPedidos().then(() => $('#pq')?.focus()); } else atualizarPedidos(); }
+    const linha = { codigo_interno: NOVO.produto.codigo_interno, descricao: NOVO.produto.descricao, vendedor: NOVO.vendedor, quantidade: n, motivo: NOVO.motivo, obs: NOVO.obs.trim() || null };
+    try { DEMO ? await D.criarPedido(linha) : await rest('/rest/v1/compras_faltas', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(linha) }); assertSession(token.session); NOVO = novoPedido(); toast('Pedido enviado.'); if (currentNavigation(token)) { telaPedidos().then(() => $('#fp')?.vendedor.focus()); } else atualizarPedidos(); }
     catch (e) { if (e.stale) return; if (!currentNavigation(token)) return toast(`${linha.descricao}: pedido não enviado. ${e.message}`); b.disabled = false; b.textContent = 'Enviar para Compras'; erro(`Não deu para confirmar o envio. Veja na lista se o pedido apareceu antes de enviar de novo. ${e.message}`); atualizarPedidos(); } };
-  $('#peds').onclick = async (ev) => { const v = ev.target.closest('button[data-ver]'); if (v) { telaBusca(); return telaPrecos(v.dataset.ver, v.dataset.nome); }
-    const b = ev.target.closest('button[data-para]'); if (!b) return; const { id, de, para } = b.dataset; if (para === 'cancelado' && !confirm('Cancelar este pedido?')) return; b.disabled = true;
-    try { await mudarPedido(id, de, para); } catch (e) { if (e.stale) return; toast(e.message); } if (b.isConnected) b.disabled = false; atualizarPedidos(); };
-  pedidosHtml = ''; if (pedidosEm) desenharPedidos();
+  $('#peds').onclick = async (ev) => { const v = ev.target.closest('button[data-ver]'); const acha = (id) => PEDIDOS.find((p) => String(p.id) === id); if (v) { const y = scrollY, ped = acha(v.dataset.ver); telaBusca(); VOLTA = { nome: 'Pedidos', fn: () => { telaPedidos(); scrollTo(0, y); }, ped }; return telaPrecos(ped.codigo_interno || '', ped.descricao); }
+    const rc = ev.target.closest('button[data-recusar]'); if (rc) { const id = rc.dataset.recusar || RECUSA; RECUSA = rc.dataset.recusar || null; desenharPedidos(); return $(RECUSA ? '#peds [data-porque]' : `#peds [data-recusar="${id}"]`)?.focus(); }
+    const b = ev.target.closest('button[data-para]'); if (!b) return; const { id, para, porque } = b.dataset, p = acha(id); if (para === 'cancelado' && !confirm(`Cancelar o pedido de ${p.descricao}, feito por ${p.vendedor}?`)) return; b.disabled = true;
+    await moverPedido(p, para, porque); if (porque) RECUSA = null; if (b.isConnected) b.disabled = false; };
+  pedidosHtml = ''; RECUSA = null; if (pedidosEm) desenharPedidos();
   atualizarPedidos();
   try { const r = DEMO ? await D.vendedores() : await rest('/rest/v1/compras_vendedores?select=nome&ativo=eq.true&order=nome'); if (!currentNavigation(token)) return; NOMES = r.map((x) => x.nome); nomes(); if (!NOMES.length) erro('Ainda não há nomes de vendedores cadastrados.'); }
   catch (e) { if (currentNavigation(token) && !e.stale && !NOMES.length) erro('Os nomes não carregaram. Abra esta tela de novo. ' + e.message); }
