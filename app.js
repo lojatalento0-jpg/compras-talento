@@ -3,7 +3,7 @@ const CFG = window.TALENTO_CFG, DEMO = !!CFG.demo, $ = (s) => document.querySele
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.'); // 1.234,56
 const fdata = (s) => (s ? s.split('-').reverse().join('/').replace('/' + new Date().getFullYear(), '') : ''); // year only when it is not the current one
-const D = DEMO ? await import('./demo.js?v=16') : null; // demo: sample data in memory, nothing leaves the browser
+const D = DEMO ? await import('./demo.js?v=17') : null; // demo: sample data in memory, nothing leaves the browser
 let sess = null; try { sess = JSON.parse(localStorage.getItem(SK) || 'null'); } catch (_) {}
 let sessionGeneration = 0, refreshFlight = null;
 const lerSessao = () => { try { return JSON.parse(localStorage.getItem(SK) || 'null'); } catch (_) { return null; } };
@@ -420,7 +420,7 @@ function desenharPedidos() {
   const ordem = Object.keys(MOTIVOS), porMotivo = (a, b) => ordem.indexOf(a.motivo) - ordem.indexOf(b.motivo) || a.criado_em.localeCompare(b.criado_em);
   const linha = (p) => { const b = (para, t) => `<button type="button" class="btn" data-id="${p.id}" data-de="${p.status}" data-para="${para}">${t}</button>`;
     const acoes = VEND ? (p.status === 'aberto' ? b('cancelado', 'Cancelar') : '') : ({ aberto: b('pedido', 'Já pedi') + b('recusado', 'Não vamos comprar'), pedido: b('chegou', 'Chegou') + b('aberto', 'Voltar'), chegou: b('pedido', 'Voltar'), recusado: b('aberto', 'Voltar') }[p.status] || '') + (p.codigo_interno && p.status === 'aberto' ? `<button type="button" class="btn" data-ver="${esc(p.codigo_interno)}" data-nome="${esc(p.descricao)}">Ver preços</button>` : '');
-    return `<div class="prod ped"><div class="prod-txt"><b>${esc(p.descricao)}</b><small>${p.codigo_interno ? esc(p.codigo_interno) : 'sem cadastro'} · ${esc(p.vendedor)}, ${ha(diaDe(p.criado_em))}${p.pedido_em ? ' · pedido ao fornecedor ' + ha(diaDe(p.pedido_em)) : ''}</small>${p.obs ? `<span class="obs">${esc(p.obs)}</span>` : ''}</div><b class="pq">${qtd(p.quantidade)}</b><span class="chip-f ${{ encomenda: 'alta', acabou: 'media', repor: 'leve' }[p.motivo]}">${FIM[p.status] || MOTIVOS[p.motivo]}</span><span class="pac">${acoes}</span></div>`; };
+    return `<div class="prod ped"><div class="prod-txt"><b>${esc(p.descricao)}</b><small>${p.codigo_interno ? esc(p.codigo_interno) : 'sem cadastro'} · ${esc(p.vendedor)}, ${ha(diaDe(p.criado_em))}${p.pedido_em ? ' · pedido ao fornecedor ' + ha(diaDe(p.pedido_em)) : ''}</small>${p.obs ? `<span class="obs">${esc(p.obs)}</span>` : ''}</div><b class="pq">${p.quantidade == null ? '' : qtd(p.quantidade)}</b><span class="chip-f ${{ encomenda: 'alta', acabou: 'media', repor: 'leve' }[p.motivo]}">${FIM[p.status] || MOTIVOS[p.motivo]}</span><span class="pac">${acoes}</span></div>`; };
   const de = (...s) => PEDIDOS.filter((p) => s.includes(p.status)), ab = de('aberto').sort(porMotivo), pe = de('pedido').sort(porMotivo), fi = de('chegou', 'recusado', 'cancelado');
   const h = `<h2>${VEND ? 'Esperando o setor de compras' : 'Pedidos novos'} (${ab.length})</h2>${ab.length ? `<div class="lista">${ab.map(linha).join('')}</div>` : vazioBox('ok', 'Nenhum pedido esperando.')}
     ${pe.length ? `<h2>Já pedidos ao fornecedor (${pe.length})</h2><div class="lista">${pe.map(linha).join('')}</div>` : ''}
@@ -430,7 +430,7 @@ function desenharPedidos() {
 }
 function jaPedido() { // warns, never blocks: two customers may want the same product
   const el = $('#pja'); if (!el) return; const p = NOVO.produto?.codigo_interno && PEDIDOS.find((x) => x.codigo_interno === NOVO.produto.codigo_interno && ['aberto', 'pedido'].includes(x.status));
-  el.hidden = !p; if (p) el.textContent = `Este produto já está na lista: ${qtd(p.quantidade)}, por ${p.vendedor}, ${ha(diaDe(p.criado_em))}${p.status === 'pedido' ? ', já pedido ao fornecedor' : ''}. Envie de novo só se precisar de mais.`;
+  el.hidden = !p; if (p) el.textContent = `Este produto já está na lista: ${p.quantidade == null ? '' : qtd(p.quantidade) + ', '}por ${p.vendedor}, ${ha(diaDe(p.criado_em))}${p.status === 'pedido' ? ', já pedido ao fornecedor' : ''}. Envie de novo só se precisar de mais.`;
 }
 async function telaPedidos() {
   rememberSearch(); const token = navigationToken(); clearTimeout(searchTimer); searchController?.abort();
@@ -439,7 +439,7 @@ async function telaPedidos() {
     <label class="campo">Quem está pedindo<select name="vendedor"><option value="">Escolha o nome</option></select></label>
     <div id="pprod"></div><p id="pja" class="aviso atencao" role="status" hidden></p>
     <div class="campo" role="group" aria-labelledby="pmot"><span id="pmot">Motivo</span><div class="barra">${Object.entries(MOTIVOS).reverse().map(([v, t]) => `<button type="button" class="chip" data-motivo="${v}" aria-pressed="${NOVO.motivo === v}">${t}</button>`).join('')}</div></div>
-    <label class="campo">Quantidade para comprar<input name="quantidade" type="number" min="0.01" max="100000" step="any" inputmode="decimal" value="${esc(NOVO.quantidade)}"></label>
+    <label class="campo">Quantidade (se precisar)<input name="quantidade" type="number" min="0.01" max="100000" step="any" inputmode="decimal" value="${esc(NOVO.quantidade)}"></label>
     <label class="campo">Observação (se precisar)<input name="obs" maxlength="300" autocomplete="off" placeholder="sobraram 2 na gôndola · notinha 12345" value="${esc(NOVO.obs)}"></label>
     <p class="meta">Em encomenda, coloque só o número da notinha, sem nome nem telefone do cliente.</p>
     <p id="perr" class="aviso erro" role="alert" hidden></p><button class="btn principal largo" type="submit">Enviar para Compras</button></form>
@@ -465,9 +465,9 @@ async function telaPedidos() {
     if (!NOVO.vendedor) return erro(NOMES.length ? 'Escolha o seu nome.' : 'Ainda não há nomes de vendedores cadastrados.', fm.vendedor);
     if (!NOVO.produto) return erro('Escolha o produto na lista da busca.', $('#pq'));
     if (!NOVO.motivo) return erro('Escolha o motivo.', fm.querySelector('[data-motivo]'));
-    if (!(n > 0 && n <= 100000)) return erro('Coloque a quantidade, maior que zero.', fm.quantidade);
+    if (fm.quantidade.validity.badInput || (NOVO.quantidade !== '' && !(n > 0 && n <= 100000))) return erro('A quantidade precisa ser maior que zero. Se não souber, deixe em branco.', fm.quantidade);
     b.disabled = true; b.textContent = 'Enviando…';
-    const linha = { codigo_interno: NOVO.produto.codigo_interno, descricao: NOVO.produto.descricao, vendedor: NOVO.vendedor, quantidade: n, motivo: NOVO.motivo, obs: NOVO.obs.trim() || null };
+    const linha = { codigo_interno: NOVO.produto.codigo_interno, descricao: NOVO.produto.descricao, vendedor: NOVO.vendedor, quantidade: NOVO.quantidade === '' ? null : n, motivo: NOVO.motivo, obs: NOVO.obs.trim() || null };
     try { DEMO ? await D.criarPedido(linha) : await rest('/rest/v1/compras_faltas', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(linha) }); assertSession(token.session); NOVO = novoPedido(linha.vendedor); toast('Pedido enviado.'); if (currentNavigation(token)) { telaPedidos().then(() => $('#pq')?.focus()); } else atualizarPedidos(); }
     catch (e) { if (e.stale) return; if (!currentNavigation(token)) return toast(`${linha.descricao}: pedido não enviado. ${e.message}`); b.disabled = false; b.textContent = 'Enviar para Compras'; erro(`Não deu para confirmar o envio. Veja na lista se o pedido apareceu antes de enviar de novo. ${e.message}`); atualizarPedidos(); } };
   $('#peds').onclick = async (ev) => { const v = ev.target.closest('button[data-ver]'); if (v) { telaBusca(); return telaPrecos(v.dataset.ver, v.dataset.nome); }
