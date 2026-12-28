@@ -1,9 +1,8 @@
-import { linkZap, subiram, comparar, horaDeComprar, lerQtd } from './precos.js?v=14';
+import { linkZap, subiram, comparar, horaDeComprar, lerQtd, brl } from './precos.js?v=15';
 const CFG = window.TALENTO_CFG, DEMO = !!CFG.demo, $ = (s) => document.querySelector(s), SK = 'compras-sessao', SUB = 'Preço por fornecedor'; // own session key: separate from the Conferência app
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.'); // 1.234,56
 const fdata = (s) => (s ? s.split('-').reverse().join('/').replace('/' + new Date().getFullYear(), '') : ''); // year only when it is not the current one
-const D = DEMO ? await import('./demo.js?v=22') : null; // demo: sample data in memory, nothing leaves the browser
+const D = DEMO ? await import('./demo.js?v=23') : null; // demo: sample data in memory, nothing leaves the browser
 let sess = null; try { sess = JSON.parse(localStorage.getItem(SK) || 'null'); } catch (_) {}
 let sessionGeneration = 0, refreshFlight = null;
 const lerSessao = () => { try { return JSON.parse(localStorage.getItem(SK) || 'null'); } catch (_) { return null; } };

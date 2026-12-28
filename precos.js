@@ -76,3 +76,5 @@ export function horaDeComprar(linhas, hoje, limite = 15, alvo = 30) {
     .sort((a, b) => b.valor - a.valor);
   return { comprar: r.filter((l) => !l.motivo), conferir: r.filter((l) => l.motivo) };
 }
+// 1.234,56; under R$ 1 three decimals (screws and plugs cost cents or less per piece)
+export const brl = (n) => 'R$ ' + Number(n).toFixed(n && Math.abs(n) < 0.9995 ? 3 : 2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');

@@ -9,7 +9,7 @@ const PRODUTOS = [
   ['50010', 'FITA VEDA ROSCA 18MM X 50M', 'EXEMPLO', 'UN'], ['50020', 'LUVA SOLDAVEL 50MM', 'TIGRE', 'UN'],
   ['50030', 'TINTA ACRILICA BRANCA 18L', 'EXEMPLO', 'LT'], ['50040', 'FIO FLEXIVEL 2,5MM 100M', 'EXEMPLO', 'RL'],
   ['50050', 'LAMPADA LED 9W BRANCA', 'EXEMPLO', 'UN'], ['60010', 'INSETICIDA AEROSSOL 300ML', 'EXEMPLO', 'UN'],
-  ['60020', 'INSETICIDA EM PO 100G', 'EXEMPLO', 'UN'], ['60030', 'INSETICIDA GEL 10G', 'EXEMPLO', 'UN'],
+  ['60020', 'INSETICIDA EM PO 100G', 'EXEMPLO', 'UN'], ['60030', 'INSETICIDA GEL 10G', 'EXEMPLO', 'UN'], ['70010', 'PARAFUSO EXEMPLO 4,0X40', 'EXEMPLO', 'UN'],
 ].map(([codigo_interno, descricao, marca, unidade]) => ({ codigo_interno, descricao, marca, unidade }));
 const F = { alfa: ['alfa', 'Fornecedor Alfa'], beta: ['beta', 'Fornecedor Beta'], gama: ['gama', 'Fornecedor Gama'], delta: ['delta', 'Fornecedor Delta'],
   exe: ['00000000000191', 'DISTRIBUIDORA EXEMPLO LTDA'], mod: ['11222333000181', 'FERRAGENS MODELO LTDA'], p1: ['p1', 'MARIA APARECIDA DA SILVA'], p2: ['p2', 'JOSE CARLOS PEREIRA'] };
@@ -31,6 +31,7 @@ const PRECOS = {
   50040: { alfa: [219, 256], delta: [231, 224], beta: [215, 215] },
   50050: { alfa: [7.9, 7.5], beta: [7.2, 7.8], gama: [8.1, 7.4], delta: [30.8] }, // delta: box price saved as unit (suspect)
   60030: { alfa: [2.75], beta: [27.5], gama: [28] }, // alfa: piece price against boxes (too low, no badge)
+  70010: { alfa: [0.0435, 0.0421], beta: [0.0452, 0.0496] }, // under R$ 1: three decimals
   60010: { alfa: [0.055, 27.48], beta: [29.9, 30.5] }, // alfa: piece, then box of 500 (jump, no percentage)
 };
 const dia = (n) => new Date(Date.UTC(2026, 10, 28) - n * 864e5).toISOString().slice(0, 10); // all seeds end by 2026-11-28
