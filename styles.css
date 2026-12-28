@@ -58,6 +58,18 @@ button.link { padding:8px 4px; border:0; background:none; color:var(--marca-escu
 .hora { display:grid; grid-template-columns:minmax(0,1fr) 172px 210px auto; gap:6px 16px; } .hora .sug { font-weight:700; }
 @media (hover:hover) { .hora:hover { background:var(--fundo); } }
 
+/* sellers' requests */
+.pedidos { display:grid; gap:24px; align-items:start; } .pedidos h2 { margin:0 0 14px; } .pedidos .lista + h2 { margin-top:24px; }
+.pedidos .campo .barra { margin:5px 0 0; } .pedidos .chip { padding:0 14px; }
+.achado { display:block; width:100%; min-height:var(--toque); padding:10px 14px; border:0; border-bottom:1px solid var(--linha); background:var(--cartao); text-align:left; cursor:pointer; overflow-wrap:anywhere; } .achado small { display:block; color:var(--suave); }
+@media (hover:hover) { .achado:hover { background:var(--fundo); } }
+#pres { max-height:360px; margin:-6px 0 14px; overflow:auto; } #pres:has(.achado) { border:1px solid var(--linha); border-radius:var(--raio); } #pres .meta { padding:0 14px; }
+.escolhido { display:flex; align-items:center; gap:12px; margin-top:5px; padding:10px 14px; border:2px solid var(--ok); border-radius:var(--raio); } .escolhido small { font-weight:400; }
+.ped { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:8px 14px; } .ped .pq { font-size:20px; } .ped .obs { display:block; margin-top:2px; }
+.ped .pac { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:8px; } .ped .pac:empty { display:none; }
+#pquando { margin-top:0; }
+@media (min-width:900px) { .pedidos { grid-template-columns:minmax(340px,34%) minmax(0,1fr); } }
+
 /* one card per supplier */
 .forn { margin-bottom:14px; padding:16px; border:1px solid var(--linha); border-radius:var(--raio); background:var(--cartao); box-shadow:var(--sombra); }
 .forn small { color:var(--suave); }

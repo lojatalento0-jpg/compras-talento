@@ -3,7 +3,7 @@ const CFG = window.TALENTO_CFG, DEMO = !!CFG.demo, $ = (s) => document.querySele
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.'); // 1.234,56
 const fdata = (s) => (s ? s.split('-').reverse().join('/').replace('/' + new Date().getFullYear(), '') : ''); // year only when it is not the current one
-const D = DEMO ? await import('./demo.js?v=15') : null; // demo: sample data in memory, nothing leaves the browser
+const D = DEMO ? await import('./demo.js?v=16') : null; // demo: sample data in memory, nothing leaves the browser
 let sess = null; try { sess = JSON.parse(localStorage.getItem(SK) || 'null'); } catch (_) {}
 let sessionGeneration = 0, refreshFlight = null;
 const lerSessao = () => { try { return JSON.parse(localStorage.getItem(SK) || 'null'); } catch (_) { return null; } };
@@ -145,7 +145,7 @@ const relacoes = async (cod) => {
   const rows = await pending; assertSession(generation);
   if (REL_WRITES.has(cod) || REL.get(cod) !== pending) return relacoes(cod); return rows;
 };
-const abas = (a) => { $('#nav').hidden = false; $('#quem').textContent = (!DEMO && sess?.user?.email) || SUB; document.querySelectorAll('#nav button').forEach((b) => b.setAttribute('aria-current', b.dataset.aba === a ? 'page' : 'false')); };
+const abas = (a) => { $('#nav').hidden = VEND; $('#quem').textContent = (!DEMO && sess?.user?.email) || SUB; document.querySelectorAll('#nav button').forEach((b) => b.setAttribute('aria-current', b.dataset.aba === a ? 'page' : 'false')); };
 const temAcesso = async () => (await rest('/rest/v1/compras_usuarios?select=user_id')).length > 0; // RLS: only own row is visible
 
 let navigationGeneration = 0, toastTimer = 0, searchTimer = 0, searchController = null;
@@ -153,7 +153,7 @@ let searchSnapshot = { query: '', html: '', scroll: 0, page: 0 };
 const supplierDrafts = new Map(), quotationDrafts = new Map();
 function resetUiState() {
   navigationGeneration++; clearTimeout(searchTimer); searchController?.abort(); clearTimeout(toastTimer);
-  supplierDrafts.clear(); quotationDrafts.clear(); searchSnapshot = { query: '', html: '', scroll: 0, page: 0 };
+  supplierDrafts.clear(); quotationDrafts.clear(); NOVO = novoPedido(); PEDIDOS = []; pedidosEm = null; searchSnapshot = { query: '', html: '', scroll: 0, page: 0 };
   $('#toast').hidden = true;
 }
 const navigationToken = () => ({ nav: ++navigationGeneration, session: sessionGeneration });
@@ -393,15 +393,101 @@ async function telaHora() {
     const v = ev.target.closest('button[data-ver]'); if (v) { HORA.scroll = scrollY; telaBusca(); telaPrecos(v.dataset.ver, v.dataset.nome); }
   };
 }
+// Sellers' requests. Same screen for both logins: the seller (VEND) can only ask and cancel; Compras moves the request along. The database enforces the same rules.
+let VEND = DEMO && /[?&]vendedor=1/.test(location.search), PEDIDOS = [], pedidosEm = null, NOMES = [];
+const novoPedido = (vendedor = '') => ({ vendedor, produto: null, q: '', quantidade: '', motivo: '', obs: '' });
+let NOVO = novoPedido(); // kept while the user visits another tab
+const MOTIVOS = { encomenda: 'Encomenda de cliente', acabou: 'Acabou', repor: 'Está acabando' };
+const FIM = { chegou: 'Chegou', recusado: 'Não vamos comprar', cancelado: 'Cancelado pelo vendedor' };
+const diaDe = (t) => new Date(t).toLocaleDateString('sv'), hora = (t) => t.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+const lerPedidos = () => DEMO ? D.pedidos() : rest(`/rest/v1/compras_faltas?select=*&or=(status.in.(aberto,pedido),criado_em.gte.${diaDe(Date.now() - 30 * 864e5)})&order=criado_em.desc&limit=1000`); // shortcut: newest 1000, page it if requests pile up to that
+async function mudarPedido(id, de, para) { // filters by the old status: two people acting at once never overwrite each other
+  const c = { status: para }, agora = new Date().toISOString();
+  if (de === 'aberto' && para === 'pedido') c.pedido_em = agora; if (para === 'chegou') c.chegou_em = agora; if (de === 'chegou') c.chegou_em = null; if (de === 'pedido' && para === 'aberto') c.pedido_em = null;
+  const r = DEMO ? await D.mudarPedido(id, de, c) : await rest(`/rest/v1/compras_faltas?id=eq.${id}&status=eq.${de}`, { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify(c) });
+  if (!r || !r.length) throw new Error('Este pedido já tinha mudado. A lista foi atualizada.');
+}
+async function atualizarPedidos() { // tab counter + list when it is on screen; true = read now
+  const generation = sessionGeneration;
+  try { const r = await lerPedidos(); assertSession(generation); PEDIDOS = r; pedidosEm = new Date(); return true; }
+  catch (e) { if (e.stale) return false; if (!pedidosEm && $('#peds')) persistentError($('#peds'), e, atualizarPedidos); return false; }
+  finally { if (generation === sessionGeneration) { const n = PEDIDOS.filter((p) => p.status === 'aberto').length; $('#nav [data-aba=pedidos]').textContent = n ? `Pedidos (${n})` : 'Pedidos'; if (pedidosEm) { desenharPedidos(); jaPedido(); } } }
+}
+setInterval(() => { if (!document.hidden && (sess || DEMO) && pedidosEm) atualizarPedidos().then((ok) => { const m = $('#pquando'); if (m && !ok && pedidosEm) { m.className = 'aviso atencao'; m.textContent = `Sem conexão agora. Esta lista é das ${hora(pedidosEm)}.`; } }); }, 60000);
+let pedidosHtml = '';
+function desenharPedidos() {
+  const el = $('#peds'); if (!el) return;
+  const ordem = Object.keys(MOTIVOS), porMotivo = (a, b) => ordem.indexOf(a.motivo) - ordem.indexOf(b.motivo) || a.criado_em.localeCompare(b.criado_em);
+  const linha = (p) => { const b = (para, t) => `<button type="button" class="btn" data-id="${p.id}" data-de="${p.status}" data-para="${para}">${t}</button>`;
+    const acoes = VEND ? (p.status === 'aberto' ? b('cancelado', 'Cancelar') : '') : ({ aberto: b('pedido', 'Já pedi') + b('recusado', 'Não vamos comprar'), pedido: b('chegou', 'Chegou') + b('aberto', 'Voltar'), chegou: b('pedido', 'Voltar'), recusado: b('aberto', 'Voltar') }[p.status] || '') + (p.codigo_interno && p.status === 'aberto' ? `<button type="button" class="btn" data-ver="${esc(p.codigo_interno)}" data-nome="${esc(p.descricao)}">Ver preços</button>` : '');
+    return `<div class="prod ped"><div class="prod-txt"><b>${esc(p.descricao)}</b><small>${p.codigo_interno ? esc(p.codigo_interno) : 'sem cadastro'} · ${esc(p.vendedor)}, ${ha(diaDe(p.criado_em))}${p.pedido_em ? ' · pedido ao fornecedor ' + ha(diaDe(p.pedido_em)) : ''}</small>${p.obs ? `<span class="obs">${esc(p.obs)}</span>` : ''}</div><b class="pq">${qtd(p.quantidade)}</b><span class="chip-f ${{ encomenda: 'alta', acabou: 'media', repor: 'leve' }[p.motivo]}">${FIM[p.status] || MOTIVOS[p.motivo]}</span><span class="pac">${acoes}</span></div>`; };
+  const de = (...s) => PEDIDOS.filter((p) => s.includes(p.status)), ab = de('aberto').sort(porMotivo), pe = de('pedido').sort(porMotivo), fi = de('chegou', 'recusado', 'cancelado');
+  const h = `<h2>${VEND ? 'Esperando o setor de compras' : 'Pedidos novos'} (${ab.length})</h2>${ab.length ? `<div class="lista">${ab.map(linha).join('')}</div>` : vazioBox('ok', 'Nenhum pedido esperando.')}
+    ${pe.length ? `<h2>Já pedidos ao fornecedor (${pe.length})</h2><div class="lista">${pe.map(linha).join('')}</div>` : ''}
+    ${fi.length ? `<details class="grupo conf"><summary>${fi.length} terminado${fi.length > 1 ? 's' : ''} nos últimos 30 dias</summary><div class="lista">${fi.map(linha).join('')}</div></details>` : ''}`;
+  if (h !== pedidosHtml || !el.querySelector('h2')) { const aberto = el.querySelector('details')?.open; el.innerHTML = pedidosHtml = h; if (aberto && el.querySelector('details')) el.querySelector('details').open = true; } // unchanged list is left alone: keeps focus
+  const m = $('#pquando'); m.className = 'meta'; m.textContent = `Atualizado às ${hora(pedidosEm)}. Atualiza sozinho a cada minuto.`;
+}
+function jaPedido() { // warns, never blocks: two customers may want the same product
+  const el = $('#pja'); if (!el) return; const p = NOVO.produto?.codigo_interno && PEDIDOS.find((x) => x.codigo_interno === NOVO.produto.codigo_interno && ['aberto', 'pedido'].includes(x.status));
+  el.hidden = !p; if (p) el.textContent = `Este produto já está na lista: ${qtd(p.quantidade)}, por ${p.vendedor}, ${ha(diaDe(p.criado_em))}${p.status === 'pedido' ? ', já pedido ao fornecedor' : ''}. Envie de novo só se precisar de mais.`;
+}
+async function telaPedidos() {
+  rememberSearch(); const token = navigationToken(); clearTimeout(searchTimer); searchController?.abort();
+  $('#sair').hidden = DEMO; abas('pedidos'); $('#main').onclick = null; $('#main').classList.remove('duas', 'produto-ativo', 'anim');
+  $('#main').innerHTML = `<div class="pedidos"><form id="fp" class="cartao" novalidate><h2>Pedir para Compras</h2>
+    <label class="campo">Quem está pedindo<select name="vendedor"><option value="">Escolha o nome</option></select></label>
+    <div id="pprod"></div><p id="pja" class="aviso atencao" role="status" hidden></p>
+    <div class="campo" role="group" aria-labelledby="pmot"><span id="pmot">Motivo</span><div class="barra">${Object.entries(MOTIVOS).reverse().map(([v, t]) => `<button type="button" class="chip" data-motivo="${v}" aria-pressed="${NOVO.motivo === v}">${t}</button>`).join('')}</div></div>
+    <label class="campo">Quantidade para comprar<input name="quantidade" type="number" min="0.01" max="100000" step="any" inputmode="decimal" value="${esc(NOVO.quantidade)}"></label>
+    <label class="campo">Observação (se precisar)<input name="obs" maxlength="300" autocomplete="off" placeholder="sobraram 2 na gôndola · notinha 12345" value="${esc(NOVO.obs)}"></label>
+    <p class="meta">Em encomenda, coloque só o número da notinha, sem nome nem telefone do cliente.</p>
+    <p id="perr" class="aviso erro" role="alert" hidden></p><button class="btn principal largo" type="submit">Enviar para Compras</button></form>
+    <section aria-label="Pedidos"><p id="pquando" class="meta" role="status"></p><div id="peds">${sk(4)}</div></section></div>`;
+  const fm = $('#fp'), erro = (t, foco) => { $('#perr').hidden = !t; $('#perr').textContent = t; foco?.focus(); }, nomes = () => { fm.vendedor.innerHTML = '<option value="">Escolha o nome</option>' + NOMES.map((n) => `<option${n === NOVO.vendedor ? ' selected' : ''}>${esc(n)}</option>`).join(''); };
+  const produto = (foco) => { const p = NOVO.produto, el = $('#pprod');
+    if (p) { el.innerHTML = `<div class="campo"><span>Produto</span><div class="escolhido"><div class="prod-txt"><b>${esc(p.descricao)}</b><small>${p.codigo_interno ? esc(p.codigo_interno) + (p.unidade ? ' · unidade: ' + esc(p.unidade) : '') : 'sem cadastro: vai como você escreveu'}</small></div><button type="button" class="btn">Trocar</button></div></div>`; el.querySelector('button').onclick = () => { NOVO.produto = null; produto(true); }; if (foco) (NOVO.motivo ? fm.quantidade : fm.querySelector('[data-motivo]')).focus(); return jaPedido(); }
+    jaPedido(); el.innerHTML = '<label class="campo">Produto<input type="search" id="pq" placeholder="nome, código ou código de barras" autocomplete="off"></label><div id="pres" aria-live="polite"></div>';
+    const q = $('#pq'), res = $('#pres'); let seq = 0; q.value = NOVO.q; if (foco) q.focus();
+    const usar = (x) => { NOVO.produto = x; produto(true); };
+    const run = async (v) => { const my = ++seq, ok = () => my === seq && q.isConnected; searchController?.abort(); const c = searchController = new AbortController(); res.innerHTML = sk(2);
+      try { const r = await (VEND && !DEMO ? rest('/rest/v1/rpc/vendedor_buscar_produto', { method: 'POST', signal: c.signal, body: JSON.stringify({ q: v }) }) : buscar(v, c.signal)); if (!ok()) return;
+        res.innerHTML = r.slice(0, 20).map((p, i) => `<button type="button" class="achado" data-i="${i}"><b>${esc(p.descricao)}</b><small>${esc(p.codigo_interno)}${p.marca ? ' · ' + esc(p.marca) : ''}</small></button>`).join('') + (r.length > 20 ? '<p class="meta">Mostrando 20. Escreva mais uma palavra para achar os outros.</p>' : '') + `<button type="button" class="achado" data-livre><b>${r.length ? 'Não é nenhum destes' : 'Nada encontrado'}: pedir como escrevi</b><small>${esc(v)}</small></button>`;
+        res.onclick = (ev) => { const b = ev.target.closest('.achado'); if (b) usar('livre' in b.dataset ? { codigo_interno: null, descricao: v.slice(0, 200) } : r[b.dataset.i]); };
+      } catch (e) { if (ok() && !e.stale && !c.signal.aborted) persistentError(res, e, () => run(v)); } };
+    q.oninput = () => { NOVO.q = q.value; seq++; clearTimeout(searchTimer); searchController?.abort(); res.innerHTML = ''; const v = q.value.trim().slice(0, 80); if (v) searchTimer = setTimeout(() => run(v), 250); };
+    q.onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); res.querySelector('.achado:not([data-livre])')?.click(); } };
+    if (NOVO.q.trim()) run(NOVO.q.trim().slice(0, 80)); };
+  nomes(); produto(false);
+  fm.oninput = (ev) => { if (['vendedor', 'quantidade', 'obs'].includes(ev.target.name)) { NOVO[ev.target.name] = ev.target.value; erro(''); } };
+  fm.onclick = (ev) => { const b = ev.target.closest('[data-motivo]'); if (!b) return; NOVO.motivo = b.dataset.motivo; erro(''); fm.querySelectorAll('[data-motivo]').forEach((x) => x.setAttribute('aria-pressed', x === b)); };
+  fm.onsubmit = async (ev) => { ev.preventDefault(); const n = Number(NOVO.quantidade), b = fm.querySelector('[type=submit]'); if (b.disabled) return; // already sending
+    if (!NOVO.vendedor) return erro(NOMES.length ? 'Escolha o seu nome.' : 'Ainda não há nomes de vendedores cadastrados.', fm.vendedor);
+    if (!NOVO.produto) return erro('Escolha o produto na lista da busca.', $('#pq'));
+    if (!NOVO.motivo) return erro('Escolha o motivo.', fm.querySelector('[data-motivo]'));
+    if (!(n > 0 && n <= 100000)) return erro('Coloque a quantidade, maior que zero.', fm.quantidade);
+    b.disabled = true; b.textContent = 'Enviando…';
+    const linha = { codigo_interno: NOVO.produto.codigo_interno, descricao: NOVO.produto.descricao, vendedor: NOVO.vendedor, quantidade: n, motivo: NOVO.motivo, obs: NOVO.obs.trim() || null };
+    try { DEMO ? await D.criarPedido(linha) : await rest('/rest/v1/compras_faltas', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(linha) }); assertSession(token.session); NOVO = novoPedido(linha.vendedor); toast('Pedido enviado.'); if (currentNavigation(token)) { telaPedidos().then(() => $('#pq')?.focus()); } else atualizarPedidos(); }
+    catch (e) { if (e.stale) return; if (!currentNavigation(token)) return toast(`${linha.descricao}: pedido não enviado. ${e.message}`); b.disabled = false; b.textContent = 'Enviar para Compras'; erro(`Não deu para confirmar o envio. Veja na lista se o pedido apareceu antes de enviar de novo. ${e.message}`); atualizarPedidos(); } };
+  $('#peds').onclick = async (ev) => { const v = ev.target.closest('button[data-ver]'); if (v) { telaBusca(); return telaPrecos(v.dataset.ver, v.dataset.nome); }
+    const b = ev.target.closest('button[data-para]'); if (!b) return; const { id, de, para } = b.dataset; if (para === 'cancelado' && !confirm('Cancelar este pedido?')) return; b.disabled = true;
+    try { await mudarPedido(id, de, para); } catch (e) { if (e.stale) return; toast(e.message); } if (b.isConnected) b.disabled = false; atualizarPedidos(); };
+  pedidosHtml = ''; if (pedidosEm) desenharPedidos();
+  atualizarPedidos();
+  try { const r = DEMO ? await D.vendedores() : await rest('/rest/v1/compras_vendedores?select=nome&ativo=eq.true&order=nome'); if (!currentNavigation(token)) return; NOMES = r.map((x) => x.nome); nomes(); if (!NOMES.length) erro('Ainda não há nomes de vendedores cadastrados.'); }
+  catch (e) { if (currentNavigation(token) && !e.stale && !NOMES.length) erro('Os nomes não carregaram. Abra esta tela de novo. ' + e.message); }
+}
 async function iniciar(email = '') {
   const generation = sessionGeneration;
-  if (DEMO) { forns().catch(() => {}); return telaBusca(); }
+  if (DEMO) { forns().catch(() => {}); if (VEND) return telaPedidos(); atualizarPedidos(); return telaBusca(); }
   if (!sess) return telaLogin();
-  try { const access = await temAcesso(); assertSession(generation); if (!access) { guardar(null); return telaLogin('Este login não tem acesso a Compras.', email); } } catch (e) { if (e.stale) return; if (!sess) return telaLogin(e.message, email); $('#sair').hidden = false; return persistentError($('#main'), e, () => iniciar(email)); }
-  forns().catch(() => {}); // preload while the user types the search
+  try { VEND = false; let access = await temAcesso(); assertSession(generation); if (!access) access = VEND = (await rest('/rest/v1/compras_vendedor_login?select=user_id')).length > 0; assertSession(generation); if (!access) { guardar(null); return telaLogin('Este login não tem acesso a Compras.', email); } } catch (e) { if (e.stale) return; if (!sess) return telaLogin(e.message, email); $('#sair').hidden = false; return persistentError($('#main'), e, () => iniciar(email)); }
+  if (VEND) return telaPedidos();
+  atualizarPedidos(); forns().catch(() => {}); // preload while the user types the search
   telaBusca(); // landing = Produtos; telaSubiu kept but no tab (user decision 17/12: report, not a task)
 }
-$('#nav').onclick = (ev) => { const b = ev.target.closest('button[data-aba]'); if (b) (b.dataset.aba === 'forn' ? telaForn : b.dataset.aba === 'hora' ? telaHora : b.dataset.aba === 'subiu' ? telaSubiu : telaBusca)(); };
+$('#nav').onclick = (ev) => { const b = ev.target.closest('button[data-aba]'); if (b) (b.dataset.aba === 'forn' ? telaForn : b.dataset.aba === 'hora' ? telaHora : b.dataset.aba === 'pedidos' ? telaPedidos : b.dataset.aba === 'subiu' ? telaSubiu : telaBusca)(); };
 $('#sair').onclick = () => {
   const token = sess?.access_token; guardar(null); telaLogin();
   if (token && !DEMO) readRequest(CFG.supabaseUrl + '/auth/v1/logout?scope=local', { method: 'POST', headers: { apikey: CFG.anonKey, Authorization: 'Bearer ' + token } }).then((r) => { if (!r.ok && ![401,403,404].includes(r.status)) throw new Error(); }).catch(() => { if (!sess) toast('Você saiu deste app. Não foi possível confirmar o encerramento no servidor.'); });

@@ -57,6 +57,14 @@ export const relacoes = async (cod) => [...Object.keys(PRECOS[cod] || {}).filter
   .reduce((a, r) => { const x = a.find((y) => y.fornecedor_id === r.fornecedor_id); x ? Object.assign(x, r) : a.push(r); return a; }, []).map((r) => ({ ...r, qtd_embalagem: (cod + '|' + r.fornecedor_id) in EMB ? EMB[cod + '|' + r.fornecedor_id] : r.qtd_embalagem }));
 export const salvarFornecedor = async (id, campos) => { Object.assign(FORN.find((f) => f.id === id), campos); };
 
+// Sellers' requests (index.html?demo=1&vendedor=1 = seller's view)
+const PED = [['20110', 'repor', 100, 'Vendedor Um', 'aberto', 0, 'sobraram 12 no depósito'], ['30500', 'encomenda', 4, 'Vendedor Dois', 'aberto', 1, 'notinha 12345'], ['50010', 'acabou', 60, 'Vendedor Um', 'aberto', 2, null], [null, 'encomenda', 1, 'Vendedor Três', 'aberto', 0, null, 'CUBA DE APOIO REDONDA PRETA 40CM'], ['10240', 'repor', 50, 'Vendedor Dois', 'pedido', 3, null], ['40001', 'acabou', 24, 'Vendedor Três', 'chegou', 6, null]]
+  .map(([codigo_interno, motivo, quantidade, vendedor, status, d, obs, livre], i) => { const t = (n) => new Date(Date.now() - n * 864e5).toISOString(); return { id: i + 1, codigo_interno, descricao: livre || PRODUTOS.find((p) => p.codigo_interno === codigo_interno).descricao, motivo, quantidade, vendedor, status, obs, criado_em: t(d), pedido_em: status === 'aberto' ? null : t(d - 1), chegou_em: null }; });
+export const pedidos = async () => PED.map((p) => ({ ...p })).sort((a, b) => b.criado_em.localeCompare(a.criado_em));
+export const criarPedido = async (p) => { PED.push({ id: PED.length + 1, status: 'aberto', criado_em: new Date().toISOString(), pedido_em: null, chegou_em: null, ...p }); };
+export const mudarPedido = async (id, de, c) => { const p = PED.find((x) => String(x.id) === String(id) && x.status === de); return p ? [Object.assign(p, c)] : []; };
+export const vendedores = async () => [{ nome: 'Vendedor Um' }, { nome: 'Vendedor Dois' }, { nome: 'Vendedor Três' }];
+
 export const carga = async () => '2026-12-11'; // same day as the demo stock
 export const todas = async () => [...SEMENTE, ...deNotas()];
 export const nomes = async (cods) => Object.fromEntries(PRODUTOS.filter((p) => cods.includes(p.codigo_interno)).map((p) => [p.codigo_interno, p.descricao]));
