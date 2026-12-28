@@ -31,6 +31,7 @@ const PRECOS = {
   50040: { alfa: [219, 256], delta: [231, 224], beta: [215, 215] },
   50050: { alfa: [7.9, 7.5], beta: [7.2, 7.8], gama: [8.1, 7.4], delta: [30.8] }, // delta: box price saved as unit (suspect)
   60030: { alfa: [2.75], beta: [27.5], gama: [28] }, // alfa: piece price against boxes (too low, no badge)
+  60010: { alfa: [0.055, 27.48], beta: [29.9, 30.5] }, // alfa: piece, then box of 500 (jump, no percentage)
 };
 const dia = (n) => new Date(Date.UTC(2026, 10, 28) - n * 864e5).toISOString().slice(0, 10); // all seeds end by 2026-11-28
 let nf = 4000;

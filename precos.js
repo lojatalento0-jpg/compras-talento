@@ -52,11 +52,11 @@ export function comparar(hist, rels, acha, hoje = Date.now()) {
   const med = (a) => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
   com.forEach((c, i) => { const o = com.filter((_, j) => j !== i).map((x) => x.porUn); c.suspeito = o.length >= 2 && c.porUn > 2.5 * med(o); }); // >2.5x the others' median: probably a box price saved as unit
   // the opposite: more than 2.5x below the others, probably a piece price against box prices
-  com.forEach((c) => { const o = com.filter((x) => x !== c && !x.suspeito).map((x) => x.porUn); c.baixo = !c.suspeito && o.length > 0 && c.porUn * 2.5 < med(o); c.antigo = hoje - Date.parse(c.ultimo.data) > 180 * 864e5; });
+  com.forEach((c) => { const o = com.filter((x) => x !== c && !x.suspeito).map((x) => x.porUn); c.baixo = !c.suspeito && o.length > 0 && c.porUn * 2.5 < med(o); c.antigo = hoje - Date.parse(c.ultimo.data) > 180 * 864e5; c.salto = c.variacao != null && (c.variacao > 1.5 || c.variacao < -0.6); }); // salto: 2.5x up or down since the last purchase, probably box against piece
   com.sort((a, b) => (a.suspeito - b.suspeito) || a.porUn - b.porUn);
   // "lowest price" badge: needs another supplier in the same unit, a believable price and a purchase in the last 180 days
   const top = com[0], quem = (c) => (c.forn ? String(c.forn.id) : c.chave);
-  if (top && !top.suspeito && !top.baixo && !top.antigo && com.some((c) => c.unidade === top.unidade && quem(c) !== quem(top))) top.menor = true;
+  if (top && !top.suspeito && !top.baixo && !top.salto && !top.antigo && com.some((c) => c.unidade === top.unidade && quem(c) !== quem(top))) top.menor = true;
   const vistos = new Set(com.filter((c) => c.forn).map((c) => String(c.forn.id)));
   const sem = rels.filter((r) => !vistos.has(String(r.fornecedor_id))).map((r) => ({ forn: acha(null, null, r.fornecedor_id) || null, prazo: r.prazo_dias ?? null })).filter((s) => s.forn)
     .map((s) => ({ ...s, fornecedor: s.forn.nome, ultimo: null, prazo: s.prazo ?? s.forn.prazo_dias ?? null }));
