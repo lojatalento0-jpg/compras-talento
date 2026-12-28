@@ -3,7 +3,7 @@ const CFG = window.TALENTO_CFG, DEMO = !!CFG.demo, $ = (s) => document.querySele
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const brl = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.'); // 1.234,56
 const fdata = (s) => (s ? s.split('-').reverse().join('/').replace('/' + new Date().getFullYear(), '') : ''); // year only when it is not the current one
-const D = DEMO ? await import('./demo.js?v=19') : null; // demo: sample data in memory, nothing leaves the browser
+const D = DEMO ? await import('./demo.js?v=20') : null; // demo: sample data in memory, nothing leaves the browser
 let sess = null; try { sess = JSON.parse(localStorage.getItem(SK) || 'null'); } catch (_) {}
 let sessionGeneration = 0, refreshFlight = null;
 const lerSessao = () => { try { return JSON.parse(localStorage.getItem(SK) || 'null'); } catch (_) { return null; } };
@@ -441,13 +441,21 @@ async function atualizarPedidos() { // tab counter + list when it is on screen; 
   finally { if (generation === sessionGeneration) { const n = PEDIDOS.filter((p) => p.status === 'aberto').length; $('#nav [data-aba=pedidos]').textContent = n ? `Pedidos (${n})` : 'Pedidos'; if (pedidosEm) { desenharPedidos(); jaPedido(); } } }
 }
 setInterval(() => { if (!document.hidden && (sess || DEMO) && pedidosEm) atualizarPedidos().then((ok) => { const m = $('#pquando'); if (m && !ok && pedidosEm) { m.className = 'aviso atencao'; m.textContent = `Sem conexão agora. Esta lista é das ${hora(pedidosEm)}.`; } }); }, 60000);
+// another request for the same product (same code, or same text when it has none): ordered, waiting, or arrived in the last 7 days. '' = none
+const chavePed = (p) => p.codigo_interno || norm(p.descricao);
+function jaTem(p) {
+  const o = PEDIDOS.filter((x) => x.id !== p.id && chavePed(x) === chavePed(p)), dia = (t) => { const n = diasAtras(diaDe(t)); return quando(t) + (n > 0 ? ` (há ${n} dia${n > 1 ? 's' : ''})` : ''); }, q = (x) => (x.quantidade == null ? '' : ', quantidade ' + qped(x.quantidade));
+  const pe = o.find((x) => x.status === 'pedido'); if (pe) return `já foi pedido ao fornecedor ${dia(pe.pedido_em || pe.criado_em)}${q(pe)}`;
+  const ab = o.find((x) => x.status === 'aberto' && (!p.id || x.criado_em < p.criado_em)); if (ab) return `já está na lista: ${ab.quantidade == null ? '' : qped(ab.quantidade) + ', '}por ${ab.vendedor}, ${dia(ab.criado_em)}`;
+  const ch = o.find((x) => x.status === 'chegou' && recente(x.chegou_em)); return ch ? `chegou na loja ${dia(ch.chegou_em)}${q(ch)}` : '';
+}
 let pedidosHtml = '', RECUSA = null; // RECUSA: request whose refusal reason is being chosen
 function desenharPedidos() {
   const el = $('#peds'); if (!el) return;
   const ordem = Object.keys(MOTIVOS), porMotivo = (a, b) => ordem.indexOf(a.motivo) - ordem.indexOf(b.motivo) || a.criado_em.localeCompare(b.criado_em);
-  const linha = (p) => { const vista = p.status === 'chegou' && recente(p.chegou_em), b = (para, t) => `<button type="button" class="btn" data-id="${p.id}" data-para="${para}">${t}</button>`;
+  const linha = (p) => { const ja = p.status === 'aberto' && jaTem(p), vista = p.status === 'chegou' && recente(p.chegou_em), b = (para, t) => `<button type="button" class="btn" data-id="${p.id}" data-para="${para}">${t}</button>`;
     const acoes = VEND ? (p.status === 'aberto' ? b('cancelado', 'Cancelar') : '') : p.status === 'aberto' && String(p.id) === RECUSA ? '<span>Por que não?</span>' + RECUSAS.map((r) => `<button type="button" class="btn" data-id="${p.id}" data-para="recusado" data-porque="${r}">${r}</button>`).join('') + `<button type="button" class="btn" data-recusar="">Deixar como está</button>` : ({ aberto: b('pedido', 'Já pedi') + `<button type="button" class="btn" data-recusar="${p.id}">Não vamos comprar</button>`, cancelado: b('aberto', 'Voltar'), pedido: b('chegou', 'Chegou') + b('aberto', 'Voltar'), chegou: b('pedido', 'Voltar'), recusado: b('aberto', 'Voltar') }[p.status] || '') + (p.status === 'aberto' ? `<button type="button" class="btn" data-ver="${p.id}">${p.codigo_interno ? 'Ver preços' : 'Falar com fornecedor'}</button>` : '');
-    return `<div class="prod ped"><div class="prod-txt"><b>${esc(p.descricao)}</b><small><b>${p.codigo_interno ? esc(p.codigo_interno) : 'sem cadastro'}</b> · ${esc(p.vendedor)}, ${quando(p.criado_em)}${p.pedido_em ? ' · pedido ao fornecedor ' + quando(p.pedido_em) : ''}${p.chegou_em ? ' · <b>chegou ' + quando(p.chegou_em) + '</b>' : ''}${FIM[p.status] && !vista ? ' · ' + MOTIVOS[p.motivo] : ''}</small>${p.status === 'recusado' && p.motivo_recusa ? `<span class="obs">Motivo: <b>${esc(p.motivo_recusa)}</b></span>` : ''}${p.obs ? `<span class="obs">${esc(p.obs)}</span>` : ''}</div><b class="pq">${p.quantidade == null ? '' : qped(p.quantidade)}</b><span class="chip-f ${{ encomenda: 'alta', acabou: 'media', repor: 'leve' }[p.motivo]}">${vista ? MOTIVOS[p.motivo] : FIM[p.status] || MOTIVOS[p.motivo]}</span><span class="pac">${acoes}</span></div>`; };
+    return `<div class="prod ped"><div class="prod-txt"><b>${esc(p.descricao)}</b><small><b>${p.codigo_interno ? esc(p.codigo_interno) : 'sem cadastro'}</b> · ${esc(p.vendedor)}, ${quando(p.criado_em)}${p.pedido_em ? ' · pedido ao fornecedor ' + quando(p.pedido_em) : ''}${p.chegou_em ? ' · <b>chegou ' + quando(p.chegou_em) + '</b>' : ''}${FIM[p.status] && !vista ? ' · ' + MOTIVOS[p.motivo] : ''}</small>${p.status === 'recusado' && p.motivo_recusa ? `<span class="obs">Motivo: <b>${esc(p.motivo_recusa)}</b></span>` : ''}${p.obs ? `<span class="obs">${esc(p.obs)}</span>` : ''}${ja ? `<span class="ja">Atenção: este produto ${esc(ja)}.</span>` : ''}</div><b class="pq">${p.quantidade == null ? '' : qped(p.quantidade)}</b><span class="chip-f ${{ encomenda: 'alta', acabou: 'media', repor: 'leve' }[p.motivo]}">${vista ? MOTIVOS[p.motivo] : FIM[p.status] || MOTIVOS[p.motivo]}</span><span class="pac">${acoes}</span></div>`; };
   const de = (...s) => PEDIDOS.filter((p) => s.includes(p.status)), ab = de('aberto').sort(porMotivo), pe = de('pedido').sort(porMotivo), fim = de('chegou', 'recusado', 'cancelado'), ch = fim.filter((p) => p.status === 'chegou' && recente(p.chegou_em)).sort(porMotivo), re = fim.filter((p) => VEND && p.status === 'recusado' && recente(p.criado_em)), fi = fim.filter((p) => !ch.includes(p) && !re.includes(p));
   const bloco = (t, l, nota = '') => l.length ? `<h2>${t} (${l.length})</h2>${nota}<div class="lista">${l.map(linha).join('')}</div>` : '', chegou = bloco('Chegou na loja', ch, '<p class="meta">Nos últimos 7 dias. Encomenda de cliente: avise o cliente.</p>');
   const h = `${VEND ? chegou : ''}<h2>${VEND ? 'Esperando o setor de compras' : 'Pedidos novos'} (${ab.length})</h2>${ab.length ? `<div class="lista">${ab.map(linha).join('')}</div>` : vazioBox('ok', 'Nenhum pedido esperando.')}
@@ -457,8 +465,8 @@ function desenharPedidos() {
   const m = $('#pquando'); m.className = 'meta'; m.textContent = `Atualizado às ${hora(pedidosEm)}. Atualiza sozinho a cada minuto.`;
 }
 function jaPedido() { // warns, never blocks: two customers may want the same product
-  const el = $('#pja'); if (!el) return; const p = NOVO.produto?.codigo_interno && PEDIDOS.find((x) => x.codigo_interno === NOVO.produto.codigo_interno && ['aberto', 'pedido'].includes(x.status));
-  el.hidden = !p; if (p) el.textContent = `Este produto já está na lista: ${p.quantidade == null ? '' : qtd(p.quantidade) + ', '}por ${p.vendedor}, ${quando(p.criado_em)}${p.status === 'pedido' ? ', já pedido ao fornecedor' : ''}. Envie de novo só se precisar de mais.`;
+  const el = $('#pja'); if (!el) return; const ja = NOVO.produto && jaTem(NOVO.produto);
+  el.hidden = !ja; if (ja) el.textContent = `Este produto ${ja}. Envie de novo só se precisar de mais.`;
 }
 async function telaPedidos() {
   rememberSearch(); const token = navigationToken(); clearTimeout(searchTimer); searchController?.abort();

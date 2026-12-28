@@ -68,7 +68,7 @@ button.link { padding:8px 4px; border:0; background:none; color:var(--marca-escu
 .ped { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:8px 14px; } .ped .pq { font-size:20px; } .ped small b { color:var(--tinta); } .ped .obs { display:block; margin-top:2px; }
 .ped .pac { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:8px; } .ped .pac:empty { display:none; } .ped .pac > span { align-self:center; }
 .toast:not([hidden]) { display:flex; align-items:center; justify-content:space-between; gap:14px; } .toast .btn { flex:none; }
-.ped small b { white-space:nowrap; } .do-pedido { margin-bottom:14px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 14px; }
+.ped small b { white-space:nowrap; } .ped .ja { display:block; width:fit-content; margin-top:6px; padding:6px 12px; border-left:4px solid var(--atencao); border-radius:8px; background:var(--atencao-fundo); color:var(--atencao); } .do-pedido { margin-bottom:14px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 14px; }
 #pquando { margin-top:0; }
 @media (min-width:900px) { .pedidos { grid-template-columns:minmax(340px,34%) minmax(0,1fr); } }
 
