@@ -18,6 +18,10 @@ summary { cursor:pointer; }
 @media (hover:hover) { .topo .btn:hover:not([aria-current=page]) { background:rgba(255,255,255,.14); } }
 .demo { padding:8px 16px; background:var(--atencao-fundo); color:var(--atencao); font-weight:700; text-align:center; }
 
+/* report a problem: discreet, at the end of every signed-in screen */
+#rodape { padding:0 16px 24px; text-align:center; }
+#relato { width:min(560px,calc(100vw - 32px)); max-height:calc(100dvh - 32px); overflow:auto; color:var(--tinta); } #relato::backdrop { background:rgba(43,41,42,.55); }
+
 /* sign in: same card as the Portal */
 .entrada { max-width:420px; margin:clamp(12px,6vh,64px) auto 0; }
 .entrada img { display:block; width:min(260px,80%); height:auto; margin:4px auto 20px; }

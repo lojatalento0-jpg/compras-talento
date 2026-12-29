@@ -153,7 +153,8 @@ const relacoes = async (cod) => {
   const rows = await pending; assertSession(generation);
   if (REL_WRITES.has(cod) || REL.get(cod) !== pending) return relacoes(cod); return rows;
 };
-const abas = (a) => { $('#nav').hidden = VEND; $('#quem').textContent = (!DEMO && sess?.user?.email) || SUB; document.querySelectorAll('#nav button').forEach((b) => b.setAttribute('aria-current', b.dataset.aba === a ? 'page' : 'false')); };
+let TELA = ''; // screen name sent with a report: fixed words, never typed text
+const abas = (a) => { TELA = { precos: 'Produtos', hora: 'Hora de comprar', pedidos: 'Pedidos', forn: 'Fornecedores' }[a] || ''; $('#rodape').hidden = false; $('#nav').hidden = VEND; $('#quem').textContent = (!DEMO && sess?.user?.email) || SUB; document.querySelectorAll('#nav button').forEach((b) => b.setAttribute('aria-current', b.dataset.aba === a ? 'page' : 'false')); };
 const temAcesso = async () => (await rest('/rest/v1/compras_usuarios?select=user_id')).length > 0; // RLS: only own row is visible
 
 let navigationGeneration = 0, toastTimer = 0, searchTimer = 0, searchController = null;
@@ -177,6 +178,7 @@ function rememberSearch() {
 }
 function telaLogin(msg, email = '') {
   const token = navigationToken(); clearTimeout(searchTimer); searchController?.abort();
+  $('#rodape').hidden = true; $('#relato').close(); $('#relato form').reset(); // the next person never sees this text
   $('#sair').hidden = true; $('#nav').hidden = true; $('#quem').textContent = SUB; $('#main').classList.remove('duas', 'produto-ativo'); $('#main').onclick = null;
   $('#main').innerHTML = `<form id="f" class="cartao entrada"><img src="logo.png" alt="Talento Construção, Móveis e Decoração"><h2>Entre no Compras</h2>${msg ? `<p class="aviso erro" role="alert" tabindex="-1">${esc(msg)}</p>` : ''}<label class="campo">E-mail<input type="email" name="email" autocomplete="username" value="${esc(email)}" required></label><label class="campo">Senha<input type="password" name="senha" autocomplete="current-password" required></label><button class="btn principal largo" type="submit">Entrar</button></form>`;
   (msg ? $('#f .aviso') : $('#f input')).focus();
@@ -553,6 +555,21 @@ $('#nav').onclick = (ev) => { const b = ev.target.closest('button[data-aba]'); i
 $('#sair').onclick = () => {
   const token = sess?.access_token; guardar(null); telaLogin();
   if (token && !DEMO) readRequest(CFG.supabaseUrl + '/auth/v1/logout?scope=local', { method: 'POST', headers: { apikey: CFG.anonKey, Authorization: 'Bearer ' + token } }).then((r) => { if (!r.ok && ![401,403,404].includes(r.status)) throw new Error(); }).catch(() => { if (!sess) toast('Você saiu deste app. Não foi possível confirmar o encerramento no servidor.'); });
+};
+$('#relatar').onclick = () => { $('#relato-erro').hidden = true; $('#relato').showModal(); };
+$('#relato-fechar').onclick = () => $('#relato').close();
+$('#relato form').onsubmit = async (ev) => {
+  ev.preventDefault(); const fm = ev.target, b = fm.querySelector('[type=submit]'), description = fm.description.value.trim(), generation = sessionGeneration;
+  const erro = (t, campo) => { const e = $('#relato-erro'); e.textContent = t; e.hidden = !t; if (t) e.scrollIntoView({ block: 'nearest' }); campo?.focus(); };
+  if (b.disabled) return; erro('');
+  if (!fm.kind.value) return erro('Escolha o tipo.', fm.kind);
+  if (description.length < 10) return erro('Escreva um pouco mais: pelo menos 10 letras.', fm.description);
+  if (!fm.impact.value) return erro('Escolha o impacto.', fm.impact);
+  if (DEMO) { fm.reset(); $('#relato').close(); return toast('Demonstração: nada foi enviado.'); }
+  b.disabled = fm.inert = true; b.textContent = 'Enviando…';
+  try { await rest('/rest/v1/rpc/send_app_report', { method: 'POST', body: JSON.stringify({ p_app: 'purchases', p_kind: fm.kind.value, p_description: description, p_impact: fm.impact.value, p_tela: TELA }) }); fm.reset(); $('#relato').close(); toast('Relato enviado.'); }
+  catch (e) { if (generation === sessionGeneration) { erro('Não foi enviado. Confira a internet e toque em Enviar de novo.'); if (!$('#relato').open) toast('Relato não enviado. O texto continua guardado no formulário.'); } }
+  finally { b.disabled = fm.inert = false; b.textContent = 'Enviar relato'; }
 };
 const mudouDono = () => { if (!DEMO && (lerSessao()?.user?.id ?? null) !== (sess?.user?.id ?? null)) location.reload(); }; // someone else signed in/out through the Portal; same-user renewals keep the page
 addEventListener('storage', (e) => { if (e.key === SK || e.key === null) mudouDono(); });
