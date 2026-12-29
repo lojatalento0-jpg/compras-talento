@@ -123,6 +123,7 @@ details.it > summary::-webkit-details-marker { display:none; } details.it .prod-
 }
 @media (min-width:600px) {
   .linhaf { grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto; align-items:end; } .linhaf > b, .linhaf > .form-status { grid-column:1 / -1; } .linhaf > [data-prom], .linhaf > [data-desm], .linhaf > [name=return] { grid-column:1 / -1; justify-self:start; }
+  .linhaf > b { grid-column:1 / 2; align-self:center; } .linhaf > [data-desm] { grid-area:1 / 2 / 2 / -1; justify-self:end; align-self:center; padding:0 4px; border-color:transparent; background:none; font-weight:400; text-decoration:underline; } .linhaf > [name=return], .linhaf > .form-status { order:1; }
   details.it > summary { grid-template-columns:minmax(0,1fr) auto auto; } details.it .prod-txt { grid-column:auto; }
 }
 @media (min-width:900px) {
@@ -132,9 +133,12 @@ details.it > summary::-webkit-details-marker { display:none; } details.it .prod-
   #res { min-height:0; overflow:auto; overscroll-behavior:contain; }
   #dir h2 { margin-top:0; }
   #dir:has(.forn) { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:0 14px; align-items:start; }
-  #dir > :not(.forn) { grid-column:1 / -1; } #dir > #voltar { justify-self:start; }
+  #dir > :not(.forn) { grid-column:1 / -1; } #dir > #voltar { justify-self:start; } #voltar.so-busca { display:none; } /* the search box is on the left */
 }
 @media (min-width:1100px) {
   #lista:has(.linhaf, .grupo, details.it) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 14px; align-items:start; }
   #lista > .meta, #lista > .vazio, #lista > .desf, #lista > details.grupo.conf { grid-column:1 / -1; }
+  #dir:has(.forn) { grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr)); }
+  #cot:not([hidden]) { max-width:none; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.2fr); column-gap:24px; align-items:start; } #cot > .campo { grid-row:1 / 99; margin:0; } #cot > :not(.campo) { grid-column:2; }
+  .ped { grid-template-columns:minmax(0,1fr) 90px 200px; } .ped .pq { text-align:right; } .ped .chip-f { justify-self:end; } .hora .sug { text-align:right; }
 }
