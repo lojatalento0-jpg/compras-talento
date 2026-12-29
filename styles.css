@@ -73,7 +73,8 @@ button.link { padding:8px 4px; border:0; background:none; color:var(--marca-escu
 .ped .pac { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:8px; } .ped .pac:empty { display:none; } .ped .pac > span { align-self:center; }
 .toast:not([hidden]) { display:flex; align-items:center; justify-content:space-between; gap:14px; } .toast .btn { flex:none; }
 .ped small b { white-space:nowrap; } .ped .ja, .hora .ja { display:block; width:fit-content; margin-top:6px; padding:6px 12px; border-left:4px solid var(--atencao); border-radius:8px; background:var(--atencao-fundo); color:var(--atencao); } .do-pedido { margin-bottom:14px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 14px; }
-#pquando { margin-top:0; }
+#pquando { margin-top:0; } #pbusca .campo { margin-bottom:8px; } #pnovo { margin-bottom:14px; }
+.novo-cab { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px; padding:10px 14px; border-left:4px solid var(--marca); border-radius:8px; background:var(--fundo); } .chip-f.novo { background:var(--info-fundo); color:var(--info); }
 @media (min-width:900px) { .pedidos { grid-template-columns:minmax(340px,34%) minmax(0,1fr); } }
 
 /* one card per supplier */
