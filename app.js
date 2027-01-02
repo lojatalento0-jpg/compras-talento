@@ -200,10 +200,11 @@ function porEnter(q, lista, buscarJa) {
 }
 document.addEventListener('keydown', (ev) => { if (/^\d$/.test(ev.key) && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.target.closest?.('input,select,textarea')) $('#q')?.focus({ preventScroll: true }); }); // scan with a product open
 function telaBusca() {
-  VOLTA = null; navigationToken(); clearTimeout(searchTimer); searchController?.abort();
+  VOLTA = null;
   $('#sair').hidden = DEMO; abas('precos'); $('#main').onclick = null;
   $('#main').classList.add('duas'); $('#main').classList.remove('anim', 'produto-ativo');
-  if ($('#q') && $('#dir')) { $('#q').focus({ preventScroll: true }); window.scrollTo(0, searchSnapshot.page); return; }
+  if ($('#q') && $('#dir')) { $('#q').focus({ preventScroll: true }); window.scrollTo(0, searchSnapshot.page); return; } // the open product stays usable, so its navigation token must stay valid
+  navigationToken(); clearTimeout(searchTimer); searchController?.abort();
   $('#main').innerHTML = `<div class="lado"><label class="campo">Produto<input type="search" id="q" placeholder="fita crepe branca · código · EAN" autocomplete="off" enterkeyhint="search"></label><div id="res" aria-live="polite"></div></div><section id="dir" aria-live="polite">${vazioBox('vazio', 'Busque um produto para comparar o preço de cada fornecedor.')}</section>`;
   let seq = 0; const q = $('#q'), results = $('#res'), owner = sessionGeneration;
   q.value = searchSnapshot.query; results.innerHTML = searchSnapshot.html; results.scrollTop = searchSnapshot.scroll;
@@ -217,6 +218,7 @@ function telaBusca() {
     finally { if (valid()) results.setAttribute('aria-busy', 'false'); }
   };
   const chegou = porEnter(q, results, () => { searchController?.abort(); run(++seq, q.value.trim()); }); chegou(!!results.querySelector('button[data-cod]')); q.focus();
+  if (q.value.trim() && !results.querySelector('.prod, .vazio')) run(++seq, q.value.trim()); // left mid-search or after a failure: search again
   q.oninput = () => { const my = ++seq, v = q.value.trim(); clearTimeout(searchTimer); searchController?.abort(); results.setAttribute('aria-busy', 'false'); results.innerHTML = ''; rememberSearch(); if (v) searchTimer = setTimeout(() => run(my, v), 250); };
   results.onclick = (ev) => { const b = ev.target.closest('button[data-cod]'); if (b) { rememberSearch(); telaPrecos(b.dataset.cod, b.dataset.nome); } };
 }
@@ -278,7 +280,7 @@ async function telaPrecos(cod, nome, topo = true) {
     if (sug) alvo.querySelector('h2').insertAdjacentHTML('afterend', `<p class="meta">Sugestão: comprar <b>${esc(sug)}</b>. Já vai na mensagem ao fornecedor, confira antes de enviar.</p>`);
     if (cod) { alvo.querySelector('h2').insertAdjacentHTML('afterend', CARGA_P); mostrarCarga(alvo.querySelector('[data-carga]')); }
     if (ped) { alvo.querySelector('h2').insertAdjacentHTML('afterend', `<div class="cartao do-pedido"><div class="prod-txt"><b>Pedido de ${esc(ped.vendedor)}, ${quando(ped.criado_em)}</b><small>${ehNovo(ped.motivo) ? 'Produto novo · ' : ''}${MOTIVOS[ped.motivo]}${ped.quantidade ? ' · quantidade ' + qun(ped) : ''}${ped.obs ? ' · ' + esc(ped.obs) : ''}</small></div><button type="button" class="btn">Já pedi</button></div>`);
-      const b = alvo.querySelector('.do-pedido button'); b.onclick = async () => { b.disabled = true; const ok = await moverPedido(ped, 'pedido'); if (!currentNavigation(token)) return; if (ok) VOLTA.fn(); else b.disabled = false; }; }
+      const b = alvo.querySelector('.do-pedido button'); b.onclick = async () => { b.disabled = true; const ok = await moverPedido(ped, 'pedido'); if (!currentNavigation(token)) return; if (ok) VOLTA?.fn(); else b.disabled = false; }; }
     alvo.querySelectorAll('button[data-cad]').forEach((b) => { b.onclick = () => telaForn({ id: b.dataset.cad, origem: { cod, nome } }); }); // opens Fornecedores filtered on this supplier, WhatsApp field focused
     alvo.querySelectorAll('button[data-prom]').forEach((b) => { b.onclick = () => promover(b.dataset.prom, () => { if (currentNavigation(token)) telaPrecos(cod, nome, false); }); });
     if (PEND) { const p = PEND; PEND = null; alvo.querySelector('h2').insertAdjacentHTML('afterend', `<p class="desf aviso ok" role="status">${esc(p.t)} <button type="button" class="btn">Desfazer</button></p>`); alvo.querySelector('.desf button').onclick = async () => { try { await p.fn(); if (!currentNavigation(token)) return; toast('Desfeito.'); telaPrecos(cod, nome, false); } catch (e) { if (!e.stale && token.session === sessionGeneration) toast('Não desfez. ' + e.message); } }; }
@@ -546,7 +548,7 @@ async function telaPedidos() {
     if (n !== null && !(n > 0 && n <= 100000)) return erro('A quantidade precisa ser um número maior que zero, como 10, 2,5 ou 1.000. Se não souber, deixe em branco.', fm.quantidade);
     b.disabled = fm.inert = true; b.textContent = 'Enviando…'; // locked: what is typed now would be lost when the form clears
     const novo = NOVO.novo, obs = NOVO.obs.trim(), linha = { codigo_interno: novo ? null : NOVO.produto.codigo_interno, descricao: novo ? descNovo() : NOVO.produto.descricao, vendedor: NOVO.vendedor, quantidade: n, motivo: NOVO.motivo, obs: (/^\d+$/.test(obs) ? 'notinha ' : '') + obs || null, ...(novo?.parecido ? { parecido_codigo: novo.parecido.codigo_interno, parecido_descricao: novo.parecido.descricao.slice(0, 200) } : {}) };
-    try { DEMO ? await D.criarPedido(linha) : await rest('/rest/v1/compras_faltas', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(linha) }); assertSession(token.session); NOVO = novoPedido(); toast('Pedido enviado.'); if (currentNavigation(token)) { telaPedidos().then(() => $('#fp')?.vendedor.focus()); } else atualizarPedidos(); }
+    try { DEMO ? await D.criarPedido(linha) : await rest('/rest/v1/compras_faltas', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(linha) }); assertSession(token.session); NOVO = novoPedido(); toast('Pedido enviado.'); if (currentNavigation(token)) { telaPedidos(); $('#fp')?.vendedor.focus(); } else atualizarPedidos(); }
     catch (e) { if (e.stale) return; if (!currentNavigation(token)) return toast(`${linha.descricao}: pedido não enviado. ${e.message}`); b.disabled = fm.inert = false; b.textContent = 'Enviar para Compras'; erro(`Não deu para confirmar o envio. Veja na lista se o pedido apareceu antes de enviar de novo. ${e.message}`, b); atualizarPedidos(); } };
   $('#peds').onclick = async (ev) => { const v = ev.target.closest('button[data-ver]'); const acha = (id) => PEDIDOS.find((p) => String(p.id) === id); if (v) { const y = scrollY, ped = acha(v.dataset.ver); telaBusca(); VOLTA = { nome: 'Pedidos', fn: () => { telaPedidos(); scrollTo(0, y); }, ped }; return telaPrecos(ped.codigo_interno || '', ped.descricao); }
     const rc = ev.target.closest('button[data-recusar]'); if (rc) { const id = rc.dataset.recusar || RECUSA; RECUSA = rc.dataset.recusar || null; desenharPedidos(); return $(RECUSA ? '#peds [data-porque]' : `#peds [data-recusar="${id}"]`)?.focus(); }
@@ -586,7 +588,7 @@ $('#relato form').onsubmit = async (ev) => {
   if (DEMO) { fm.reset(); $('#relato').close(); return toast('Demonstração: nada foi enviado.'); }
   b.disabled = fm.inert = true; b.textContent = 'Enviando…';
   try { await rest('/rest/v1/rpc/send_app_report', { method: 'POST', body: JSON.stringify({ p_app: 'purchases', p_kind: fm.kind.value, p_description: description, p_impact: fm.impact.value, p_tela: TELA }) }); fm.reset(); $('#relato').close(); toast('Relato enviado.'); }
-  catch (e) { if (generation === sessionGeneration) { erro('Não foi enviado. Confira a internet e toque em Enviar de novo.'); if (!$('#relato').open) toast('Relato não enviado. O texto continua guardado no formulário.'); } }
+  catch (e) { if (generation === sessionGeneration) { erro(e.status ? 'Não foi enviado. Confira a internet e toque em Enviar de novo.' : 'Não deu para confirmar o envio. Espere um pouco antes de enviar de novo.'); if (!$('#relato').open) toast((e.status ? 'Relato não enviado.' : 'Não deu para confirmar o envio do relato.') + ' O texto continua guardado no formulário.'); } }
   finally { b.disabled = fm.inert = false; b.textContent = 'Enviar relato'; }
 };
 const mudouDono = () => { if (!DEMO && (lerSessao()?.user?.id ?? null) !== (sess?.user?.id ?? null)) location.reload(); }; // someone else signed in/out through the Portal; same-user renewals keep the page
