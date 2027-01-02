@@ -9,11 +9,11 @@
 <link rel="manifest" href="manifest.json?v=2">
 <link rel="icon" href="compras.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="stylesheet" href="padrao.css?v=1">
-<link rel="stylesheet" href="styles.css?v=33">
+<link rel="stylesheet" href="padrao.css?v=2">
+<link rel="stylesheet" href="styles.css?v=34">
 </head>
-<body>
-<header class="topo"><a class="btn" href="../portal-talento/">← Portal</a><img src="marca.png" alt=""><h1>Compras<small id="quem">Preço por fornecedor</small></h1><nav id="nav" aria-label="Telas do Compras" hidden><button type="button" class="btn" data-aba="precos">Produtos</button><button type="button" class="btn" data-aba="hora">Hora de comprar</button><button type="button" class="btn" data-aba="pedidos">Pedidos</button><button type="button" class="btn" data-aba="forn">Fornecedores</button></nav><button type="button" id="sair" class="btn" hidden>Sair</button></header>
+<body class="denso">
+<div class="topo-fixo" id="fixo"><header class="topo"><a class="btn" href="../portal-talento/">← Portal</a><img src="marca.png" alt=""><h1>Compras<small id="quem">Preço por fornecedor</small></h1><nav id="nav" aria-label="Telas do Compras" hidden><button type="button" class="btn" data-aba="precos">Produtos</button><button type="button" class="btn" data-aba="hora">Hora de comprar</button><button type="button" class="btn" data-aba="pedidos">Pedidos</button><button type="button" class="btn" data-aba="forn">Fornecedores</button></nav><button type="button" id="sair" class="btn" hidden>Sair</button></header></div>
 <div id="demo" class="demo" hidden>Modo demonstração: dados de exemplo, nada vai para a loja.</div>
 <main id="main"><p class="vazio">Carregando…</p></main>
 <footer id="rodape" hidden><button type="button" class="link" id="relatar">Relatar problema ou melhoria</button></footer>
@@ -26,6 +26,6 @@
 <script src="config.js?v=1"></script>
 <script>if (/[?&]demo=1/.test(location.search)) window.TALENTO_CFG = { demo: true };</script>
 <script>if (window.TALENTO_CFG.demo) document.getElementById("demo").hidden = false;</script>
-<script type="module" src="app.js?v=38"></script>
+<script type="module" src="app.js?v=39"></script>
 </body>
 </html>

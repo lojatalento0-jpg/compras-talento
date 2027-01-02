@@ -12,7 +12,7 @@ const PRODUTOS = [
   ['60020', 'INSETICIDA EM PO 100G', 'EXEMPLO', 'UN'], ['60030', 'INSETICIDA GEL 10G', 'EXEMPLO', 'UN'], ['70010', 'PARAFUSO EXEMPLO 4,0X40', 'EXEMPLO', 'UN'],
 ].map(([codigo_interno, descricao, marca, unidade]) => ({ codigo_interno, descricao, marca, unidade }));
 const F = { alfa: ['alfa', 'Fornecedor Alfa'], beta: ['beta', 'Fornecedor Beta'], gama: ['gama', 'Fornecedor Gama'], delta: ['delta', 'Fornecedor Delta'],
-  exe: ['00000000000191', 'DISTRIBUIDORA EXEMPLO LTDA'], mod: ['11222333000181', 'FERRAGENS MODELO LTDA'], p1: ['p1', 'MARIA APARECIDA DA SILVA'], p2: ['p2', 'JOSE CARLOS PEREIRA'] };
+  exe: ['00000000000191', 'DISTRIBUIDORA EXEMPLO LTDA'], mod: ['11222333000181', 'FERRAGENS MODELO LTDA'], p1: ['p1', 'CLIENTE EXEMPLO 1'], p2: ['p2', 'CLIENTE EXEMPLO 2'] };
 // product -> supplier -> prices, oldest first (last one = latest purchase)
 const PRECOS = {
   10231: { alfa: [57.2, 56.8], beta: [59.9, 62.4], gama: [55.3, 54.9], exe: [55.4], p1: [79.9], p2: [72.5] }, // p1/p2: customers' returns at counter price
